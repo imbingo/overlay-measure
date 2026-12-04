@@ -220,24 +220,23 @@ class MainWindowWorkflowMixin:
             if self.operation_mode != "Engineering":
                 QMessageBox.information(self, "图像诊断", "图像诊断仅在工程模式下可用。")
                 return
-            canvas = self._diagnostic_canvas()
-            if canvas.image is None:
-                QMessageBox.information(self, "图像诊断", "请先导入当前层图像。")
-                return
+            from .image_diagnostics import collect_diagnostic_sources
+
+            sources = collect_diagnostic_sources(self)
             dialog = getattr(self, "_image_diagnostics_dialog", None)
             if dialog is None:
                 dialog = ImageDiagnosticsDialog(self)
                 dialog.finished.connect(lambda *_: self._stop_image_diagnostics())
                 self._image_diagnostics_dialog = dialog
-            self.upper_canvas.set_profile_capture_enabled(canvas is self.upper_canvas)
-            self.lower_canvas.set_profile_capture_enabled(canvas is self.lower_canvas)
-            dialog.instruction_label.setText(
-                f"当前：{canvas.title}。在图像上拖动一条线；使用原始灰度，不受显示增强影响。"
-            )
+            dialog.sync_from_main(preferred_layer=self._current_layer())
+            if not sources:
+                dialog.set_active_tab(2)
             dialog.show()
             dialog.raise_()
             dialog.activateWindow()
-            self.show_canvas_interaction_message("图像诊断已开启：在图像上拖动一条线查看灰度剖面。")
+            self.show_canvas_interaction_message(
+                "已打开图像诊断与边缘分析：支持 ROI 灰度直方图、灰度剖面与多图曝光扫描评估。"
+            )
 
         def _stop_image_diagnostics(self):
             self.upper_canvas.set_profile_capture_enabled(False)

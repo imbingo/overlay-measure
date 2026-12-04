@@ -462,8 +462,8 @@ def test_diagnostics_ui_state_isolation_and_rotation(tmp_path):
         assert window.marks == original_marks
         assert dialog.session.b.original.gray.shape == (128, 130)
         assert dialog.source_b.image.gray.shape == (130, 128)
-        assert window.soma_diagnostics_action.text().startswith("SOMA Diagnostics")
-        assert window.image_diagnostics_action.text() == "图像诊断与边缘分析"
+        assert window.soma_diagnostics_action.text() == "上下层轮廓对比"
+        assert window.image_diagnostics_action.text() == "图像质量与曝光诊断"
     finally:
         dialog.close()
         window.close()

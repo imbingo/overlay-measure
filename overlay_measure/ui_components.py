@@ -230,41 +230,7 @@ class GrayProfilePlot(QWidget):
         painter.drawText(int(rect.right() - 54), self.height() - 10, f"{x_max:.2f} μm")
 
 
-class ImageDiagnosticsDialog(QDialog):
-    """Non-destructive grayscale line inspection using the raw imported image."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("图像诊断与边缘分析")
-        self.setMinimumSize(620, 380)
-        layout = QVBoxLayout(self)
-        self.instruction_label = QLabel("在图像上拖动一条线；使用原始灰度，不受显示增强影响。")
-        self.instruction_label.setObjectName("statusCaption")
-        self.stats_label = QLabel("尚未选择剖面线")
-        self.stats_label.setWordWrap(True)
-        self.plot = GrayProfilePlot(self)
-        close_btn = QPushButton("关闭")
-        close_btn.clicked.connect(self.close)
-        layout.addWidget(self.instruction_label)
-        layout.addWidget(self.plot)
-        layout.addWidget(self.stats_label)
-        layout.addWidget(close_btn, alignment=Qt.AlignRight)
-
-    def set_profile(self, payload: dict):
-        values = np.asarray(payload.get("values", []), dtype=float)
-        distances = np.asarray(payload.get("distances_um", []), dtype=float)
-        self.plot.set_profile(distances, values)
-        if values.size:
-            self.stats_label.setText(
-                "长度={length_um:.3f} μm；灰度 最小={minimum:.3f}，最大={maximum:.3f}，"
-                "均值={mean:.3f}，PV={pv:.3f}".format(
-                    length_um=float(distances[-1]) if distances.size else 0.0,
-                    minimum=float(np.min(values)),
-                    maximum=float(np.max(values)),
-                    mean=float(np.mean(values)),
-                    pv=float(np.ptp(values)),
-                )
-            )
+from .ui_image_diagnostics import ImageDiagnosticsDialog  # noqa: E402,F401
 
 
 class MultiFolderSelectionDialog(QDialog):

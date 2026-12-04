@@ -9,9 +9,9 @@ import numpy as np
 from PySide6.QtCore import QPointF, QRectF, QThread, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFormLayout, QHBoxLayout,
+    QButtonGroup, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFormLayout, QHBoxLayout,
     QHeaderView, QLabel, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
-    QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from . import __version__
@@ -22,6 +22,7 @@ from .parameter_comparison import (
 )
 from .theme import ui_color
 from .ui_components import ImageCanvas
+from .ui_parameter_repeatability import ParameterRepeatabilityPanel
 
 CYAN, AMBER, RED, GRAY = "#67c5d8", "#e8b45a", "#ff6b6b", "#9a9a9f"
 STATUS = {
@@ -351,7 +352,19 @@ class ParameterComparisonDialog(QDialog):
         root = QVBoxLayout(self)
         root.setContentsMargins(14, 12, 14, 12)
         row = QHBoxLayout()
-        row.addWidget(QLabel("<b>调参对比</b>　同一图像 / 同一 ROI · 预览不修改正式结果"))
+        row.addWidget(QLabel("<b>调参对比</b>　预览不修改正式结果"))
+        row.addSpacing(10)
+        self.mode_group = QButtonGroup(self)
+        self.single_mode_btn = QPushButton("单图边缘对比")
+        self.single_mode_btn.setCheckable(True)
+        self.single_mode_btn.setChecked(True)
+        self.repeatability_mode_btn = QPushButton("多图重复性 / 自动调参")
+        self.repeatability_mode_btn.setCheckable(True)
+        self.mode_group.addButton(self.single_mode_btn, 0)
+        self.mode_group.addButton(self.repeatability_mode_btn, 1)
+        self.mode_group.idClicked.connect(self.set_comparison_mode)
+        row.addWidget(self.single_mode_btn)
+        row.addWidget(self.repeatability_mode_btn)
         row.addStretch()
         self.rebase_button = QPushButton("固定当前预览为基准")
         self.rebase_button.clicked.connect(self.rebase)
@@ -494,7 +507,12 @@ class ParameterComparisonDialog(QDialog):
         self.vertical.setStretchFactor(0, 3)
         self.vertical.setStretchFactor(1, 1)
         self.vertical.setSizes([650, 230])
-        root.addWidget(self.vertical, 1)
+        self.mode_stack = QStackedWidget()
+        self.mode_stack.addWidget(self.vertical)
+        self.repeatability_panel = ParameterRepeatabilityPanel(self.main, self)
+        self.repeatability_panel.paramsPicked.connect(self._apply_repeatability_params)
+        self.mode_stack.addWidget(self.repeatability_panel)
+        root.addWidget(self.mode_stack, 1)
         row = QHBoxLayout()
         self.status = QLabel("预览未修改正式结果与配方")
         self.status.setWordWrap(True)
@@ -595,12 +613,26 @@ class ParameterComparisonDialog(QDialog):
         self.file_label.setToolTip(self.source.image.path)
         self.set_controls(self.source.params)
         self._update_applicability()
+        self.repeatability_panel.bind_source(self.source, self.source.params)
         for canvas in (self.canvas, self.second_canvas):
             canvas.source = self.source
             canvas.set_image(self.source.image)
             canvas.selected = 0
             canvas.selected_pair = (0, 0)
         self.request_preview()
+
+    def set_comparison_mode(self, mode_index: int):
+        idx = 1 if int(mode_index) == 1 else 0
+        self.single_mode_btn.setChecked(idx == 0)
+        self.repeatability_mode_btn.setChecked(idx == 1)
+        self.mode_stack.setCurrentIndex(idx)
+        if idx == 1 and self.source is not None:
+            self.repeatability_panel.bind_source(self.source, self.preview_params())
+
+    def _apply_repeatability_params(self, params):
+        self.set_controls(params)
+        self.request_preview()
+        self.status.setText("已将扫描/寻优参数填入预览（切回「单图边缘对比」可查看边缘，确认后点「应用到正式参数」）。")
 
     def set_controls(self, params):
         low_val = int(params.canny_low)
@@ -960,10 +992,11 @@ class ParameterComparisonDialog(QDialog):
     def stop_worker(self):
         self._pending = None
         self._revision += 1
+        ok_rep = self.repeatability_panel.stop_worker() if hasattr(self, "repeatability_panel") else True
         if self.worker is not None:
             self.worker.requestInterruption()
-            return self.worker.wait(5000)
-        return True
+            return self.worker.wait(5000) and ok_rep
+        return ok_rep
 
     def prepare_close(self):
         if self._closing:
