@@ -129,6 +129,10 @@ class DiagnosticPreviewCanvas(QWidget):
         self._line_end: Optional[Tuple[float, float]] = None
         self._line_width_px = 1
         self._profile_hover_frac: Optional[float] = None
+        self._show_det_overlay = False
+        self._det_center_px: Optional[Tuple[float, float]] = None
+        self._det_edge_points: Tuple[Tuple[float, float], ...] = ()
+        self._det_rejected_points: Tuple[Tuple[float, float], ...] = ()
 
         self._dragging = False
         self._drag_origin: Optional[Tuple[float, float]] = None
@@ -137,6 +141,20 @@ class DiagnosticPreviewCanvas(QWidget):
         self._pan_start_pos = QPoint()
         self._pan_start_x = 0.0
         self._pan_start_y = 0.0
+
+    def set_detection_overlay(
+        self,
+        center_px: Optional[Tuple[float, float]],
+        edge_points: Tuple[Tuple[float, float], ...],
+        rejected_points: Tuple[Tuple[float, float], ...],
+        *,
+        visible: bool = True,
+    ):
+        self._show_det_overlay = bool(visible)
+        self._det_center_px = center_px
+        self._det_edge_points = tuple(edge_points or ())
+        self._det_rejected_points = tuple(rejected_points or ())
+        self.update()
 
     def set_rgb_image(self, rgb: np.ndarray, *, reset_view: bool = False):
         if rgb is None or rgb.ndim != 3 or rgb.shape[2] != 3:
@@ -443,6 +461,33 @@ class DiagnosticPreviewCanvas(QWidget):
 
         if self._custom_roi is not None:
             self._draw_roi_shape(painter, self._custom_roi, self._show_roi_overlays and self._active_roi_key == "custom")
+
+        if self._show_det_overlay:
+            painter.save()
+            if self._det_edge_points:
+                step = max(1, len(self._det_edge_points) // 360)
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QColor("#22C55E"))
+                for px, py in self._det_edge_points[::step]:
+                    wp = self.image_to_widget(px, py)
+                    painter.drawEllipse(wp, 2.2, 2.2)
+            if self._det_rejected_points:
+                step = max(1, len(self._det_rejected_points) // 200)
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QColor("#EF4444"))
+                for px, py in self._det_rejected_points[::step]:
+                    wp = self.image_to_widget(px, py)
+                    painter.drawEllipse(wp, 2.2, 2.2)
+            if self._det_center_px is not None:
+                cx, cy = self._det_center_px
+                if np.isfinite(cx) and np.isfinite(cy):
+                    cp = self.image_to_widget(cx, cy)
+                    painter.setPen(QPen(QColor("#00E5FF"), 2.0))
+                    painter.setBrush(Qt.NoBrush)
+                    painter.drawLine(QPointF(cp.x() - 10.0, cp.y()), QPointF(cp.x() + 10.0, cp.y()))
+                    painter.drawLine(QPointF(cp.x(), cp.y() - 10.0), QPointF(cp.x(), cp.y() + 10.0))
+                    painter.drawEllipse(cp, 5.0, 5.0)
+            painter.restore()
 
         if self._show_profile_line and self._line_start is not None and self._line_end is not None:
             p1 = self.image_to_widget(*self._line_start)
@@ -1722,6 +1767,21 @@ class ImageDiagnosticsDialog(QDialog):
             int(self.line_width_slider.value()),
             visible=(self._active_tab == 1 or self._tool == "line"),
         )
+        if (
+            self._active_tab == 2
+            and self._sweep_summary is not None
+            and 0 <= self._sweep_selected_idx < len(self._sweep_summary.points)
+        ):
+            pt = self._sweep_summary.points[self._sweep_selected_idx]
+            center_px = (pt.center_x_px, pt.center_y_px) if pt.valid else None
+            self.preview_canvas.set_detection_overlay(
+                center_px,
+                pt.edge_points,
+                pt.rejected_points,
+                visible=bool(pt.valid),
+            )
+        else:
+            self.preview_canvas.set_detection_overlay(None, (), (), visible=False)
         self.hist_chart.set_display_options(
             log_scale=self.log_scale_btn.isChecked(),
             highlight_sat=highlight_sat,

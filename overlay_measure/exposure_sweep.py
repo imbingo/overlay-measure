@@ -65,6 +65,10 @@ class ExposureSweepPoint:
     local_drift_um: float = 0.0
     status: str = ""
     score: float = float("inf")
+    center_x_px: float = float("nan")
+    center_y_px: float = float("nan")
+    edge_points: Tuple[Tuple[float, float], ...] = ()
+    rejected_points: Tuple[Tuple[float, float], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -186,6 +190,10 @@ def evaluate_exposure_sweep(
             )
             cx_um = float(det.center_x_um) if valid else float("nan")
             cy_um = float(det.center_y_um) if valid else float("nan")
+            cx_px = float(det.center_x_px) if valid else float("nan")
+            cy_px = float(det.center_y_px) if valid else float("nan")
+            edge_pts = tuple((float(p[0]), float(p[1])) for p in (det.edge_points or ())) if valid else ()
+            rej_pts = tuple((float(p[0]), float(p[1])) for p in (det.rejected_points or ())) if valid else ()
             diam_um = float(det.diameter_um) if valid else float("nan")
             res_um = float(det.residual_um) if valid else float("nan")
             edge_cnt = int(det.edge_point_count)
@@ -193,7 +201,9 @@ def evaluate_exposure_sweep(
             warn = str(det.warning or "")
         except Exception as exc:
             valid = False
-            cx_um = cy_um = diam_um = res_um = float("nan")
+            cx_um = cy_um = cx_px = cy_px = diam_um = res_um = float("nan")
+            edge_pts = ()
+            rej_pts = ()
             edge_cnt = 0
             conf = 0.0
             warn = str(exc)
@@ -208,6 +218,10 @@ def evaluate_exposure_sweep(
             "valid": valid,
             "cx_um": cx_um,
             "cy_um": cy_um,
+            "cx_px": cx_px,
+            "cy_px": cy_px,
+            "edge_pts": edge_pts,
+            "rej_pts": rej_pts,
             "diam_um": diam_um,
             "res_um": res_um,
             "edge_cnt": edge_cnt,
@@ -355,6 +369,10 @@ def evaluate_exposure_sweep(
                 local_drift_um=local_drifts[i] if np.isfinite(local_drifts[i]) else float("nan"),
                 status=status,
                 score=scores[i],
+                center_x_px=rec["cx_px"],
+                center_y_px=rec["cy_px"],
+                edge_points=rec["edge_pts"],
+                rejected_points=rec["rej_pts"],
             )
         )
 
