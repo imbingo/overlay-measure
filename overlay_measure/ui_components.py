@@ -475,10 +475,21 @@ class ImageCanvas(QLabel):
         # same image must not discard the operator's zoom and pan position.
         if image is self.image:
             return
+        prev_shape = (
+            self.image.gray.shape[:2]
+            if (self.image is not None and getattr(self.image, "gray", None) is not None)
+            else None
+        )
+        new_shape = (
+            image.gray.shape[:2]
+            if (image is not None and getattr(image, "gray", None) is not None)
+            else None
+        )
         self.clear_caliper_selection(update=False)
         self.image = image
         self.pixmap_cache = None
-        self.reset_view(update=False)
+        if prev_shape is None or new_shape != prev_shape:
+            self.reset_view(update=False)
         if image is not None:
             self.pixmap_cache = self._make_pixmap(image)
             self.setText("")

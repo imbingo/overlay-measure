@@ -415,6 +415,12 @@ class MainWindow(
         self._update_summary_typography()
         self._update_toolbar_density()
 
+    def keyPressEvent(self, event):
+        if self._handle_main_keypress(event):
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
     def closeEvent(self, event):
         comparison = getattr(self, "_parameter_comparison_dialog", None)
         if comparison is not None and not comparison.close():

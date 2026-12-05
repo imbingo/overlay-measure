@@ -226,6 +226,22 @@ class MainWindowWorkflowMixin:
             layer_name = "上层/单图" if target_layer == "upper" else "下层"
             self._append_log(f"已从 Z-stack 接收{layer_name}图像：{image.display_name}")
 
+        def _handle_main_keypress(self, event) -> bool:
+            if event.key() not in (Qt.Key_Left, Qt.Key_Right) or self._calculation_running:
+                return False
+            from PySide6.QtWidgets import QAbstractItemView, QAbstractSpinBox, QSlider
+
+            fw = QApplication.focusWidget()
+            if isinstance(fw, (QLineEdit, QAbstractSpinBox, QSlider, QAbstractItemView)):
+                return False
+            if event.key() == Qt.Key_Left and self.batch_preview_previous_btn.isEnabled():
+                self.show_previous_batch_preview()
+                return True
+            if event.key() == Qt.Key_Right and self.batch_preview_next_btn.isEnabled():
+                self.show_next_batch_preview()
+                return True
+            return False
+
         def start_parameter_comparison(self):
             if self.operation_mode != "Engineering" or self._calculation_running:
                 QMessageBox.information(self, "调参对比", "请在工程模式且正式测量空闲时打开。")
