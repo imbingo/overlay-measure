@@ -655,6 +655,7 @@ def detect_soma_center(
     *,
     soma_params=None,
     soma_config=None,
+    soma_roi=None,
     pixel_size_x_um: float = 1.0,
     pixel_size_y_um: float = 1.0,
     roi_type: str = "Rectangle",
@@ -700,17 +701,26 @@ def detect_soma_center(
             "Ellipse": "Ellipse",
             "Rectangle": "Rectangle",
         }.get(str(getattr(params, "fitting_mode", "EdgeCenter")), "Robust Center")
-    soma_roi = Roi(
-        x=float(clipped.x),
-        y=float(clipped.y),
-        w=float(clipped.width),
-        h=float(clipped.height),
-        roi_type=effective_roi_type,
-        inner_ratio=float(inner_ratio),
-    )
+    if soma_roi is not None:
+        active_roi = deepcopy(soma_roi).normalized()
+        active_roi.x = float(clipped.x)
+        active_roi.y = float(clipped.y)
+        active_roi.w = float(clipped.width)
+        active_roi.h = float(clipped.height)
+        if effective_roi_type:
+            active_roi.roi_type = effective_roi_type
+    else:
+        active_roi = Roi(
+            x=float(clipped.x),
+            y=float(clipped.y),
+            w=float(clipped.width),
+            h=float(clipped.height),
+            roi_type=effective_roi_type,
+            inner_ratio=float(inner_ratio),
+        )
     cancelled = (lambda: cancel_event.is_set()) if cancel_event is not None else None
     try:
-        det = detect_manual_roi("zstack", "upper", image_data, soma_roi, params, config, cancelled=cancelled)
+        det = detect_manual_roi("zstack", "upper", image_data, active_roi, params, config, cancelled=cancelled)
     except Exception as exc:
         return RobustCenterResult(
             center_x_px=float("nan"),
@@ -773,6 +783,7 @@ def analyze_center_drift(
     *,
     soma_params=None,
     soma_config=None,
+    soma_roi=None,
     roi_type: str = "Rectangle",
     inner_ratio: float = 0.60,
     cancel_event: Optional[threading.Event] = None,
@@ -780,7 +791,7 @@ def analyze_center_drift(
 ) -> List[dict]:
     """Track subpixel center drift (dx, dy, dr) across Z layers using SOMA's native detection engine."""
     if parameters.roi is None:
-        raise ValueError("逐层中心漂移需要有效 ROI（请在图像上框选主目标）。")
+        raise ValueError("逐层中心漂移需要有效 ROI（请在图像上框选主目标或复用主页面 ROI）。")
     rows: List[dict] = []
     for index, path in enumerate(paths):
         _raise_if_cancelled(cancel_event)
@@ -791,6 +802,7 @@ def analyze_center_drift(
                 parameters.roi,
                 soma_params=soma_params,
                 soma_config=soma_config,
+                soma_roi=soma_roi,
                 pixel_size_x_um=parameters.pixel_size_x_um,
                 pixel_size_y_um=parameters.pixel_size_y_um,
                 roi_type=roi_type,

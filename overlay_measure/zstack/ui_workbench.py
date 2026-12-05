@@ -140,8 +140,12 @@ class ZStackImageCanvas(QWidget):
         self._roi_draw_mode = False
         self._roi: Optional[ZStackRoi] = None
         self._roi_shape = "Rectangle"
+        self._roi_inner_ratio = 0.60
         self._drag_origin_img: Optional[QPointF] = None
         self._drag_current_img: Optional[QPointF] = None
+        self._roi_edit_mode: Optional[str] = None  # "move" | "tl" | "tr" | "bl" | "br"
+        self._roi_edit_start_img = QPointF(0.0, 0.0)
+        self._roi_edit_initial: Optional[ZStackRoi] = None
         self._panning = False
         self._pan_moved = False
         self._pan_start_pos = QPointF(0.0, 0.0)
@@ -149,10 +153,12 @@ class ZStackImageCanvas(QWidget):
 
         self._center_result: Optional[RobustCenterResult] = None
         self._colorbar: Optional[Tuple[float, float, str, str]] = None  # (z_min, z_max, cmap_key, unit_label)
-        self._placeholder = "点击左上角「导入 Z-stack 文件夹」开始分析"
+        self._placeholder = "点击左上角「导入文件夹」或「使用主页面批量图」开始分析"
 
-    def set_roi_shape(self, roi_shape: str) -> None:
+    def set_roi_shape(self, roi_shape: str, inner_ratio: Optional[float] = None) -> None:
         self._roi_shape = str(roi_shape or "Rectangle")
+        if inner_ratio is not None:
+            self._roi_inner_ratio = float(np.clip(inner_ratio, 0.0, 0.95))
         self.update()
 
     def set_rgb_image(self, rgb: np.ndarray, *, reset_view: bool = False) -> None:
@@ -251,6 +257,31 @@ class ZStackImageCanvas(QWidget):
         if event.button() == Qt.LeftButton and self._qimage is not None:
             self.fit_to_view()
 
+    def _roi_widget_rect(self) -> Optional[QRectF]:
+        if self._roi is None:
+            return None
+        tl = self._image_to_widget(QPointF(self._roi.x, self._roi.y))
+        br = self._image_to_widget(QPointF(self._roi.x + self._roi.width, self._roi.y + self._roi.height))
+        return QRectF(tl, br)
+
+    def _hit_test_roi_handle(self, pos: QPointF) -> Optional[str]:
+        rect = self._roi_widget_rect()
+        if rect is None:
+            return None
+        tol = 9.0
+        corners = (
+            ("tl", rect.topLeft()),
+            ("tr", rect.topRight()),
+            ("bl", rect.bottomLeft()),
+            ("br", rect.bottomRight()),
+        )
+        for name, pt in corners:
+            if abs(pos.x() - pt.x()) <= tol and abs(pos.y() - pt.y()) <= tol:
+                return name
+        if rect.contains(pos):
+            return "move"
+        return None
+
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if self._qimage is None:
             return
@@ -261,6 +292,14 @@ class ZStackImageCanvas(QWidget):
             self._drag_current_img = pt
             self.update()
             return
+        if event.button() == Qt.LeftButton and self._roi is not None:
+            hit = self._hit_test_roi_handle(pos)
+            if hit is not None:
+                self._roi_edit_mode = hit
+                self._roi_edit_start_img = self._widget_to_image(pos)
+                self._roi_edit_initial = self._roi
+                self.update()
+                return
         if event.button() in (Qt.LeftButton, Qt.MiddleButton):
             self._panning = True
             self._pan_moved = False
@@ -272,8 +311,30 @@ class ZStackImageCanvas(QWidget):
         if self._qimage is None:
             return
         pos = event.position()
+        img_pt = self._widget_to_image(pos)
         if self._drag_origin_img is not None:
-            self._drag_current_img = self._widget_to_image(pos)
+            self._drag_current_img = img_pt
+            self.update()
+        elif self._roi_edit_mode is not None and self._roi_edit_initial is not None:
+            r0 = self._roi_edit_initial
+            dx = img_pt.x() - self._roi_edit_start_img.x()
+            dy = img_pt.y() - self._roi_edit_start_img.y()
+            x0, y0, x1, y1 = float(r0.x), float(r0.y), float(r0.x + r0.width), float(r0.y + r0.height)
+            if self._roi_edit_mode == "move":
+                w, h = x1 - x0, y1 - y0
+                nx0 = float(np.clip(x0 + dx, 0.0, max(0.0, self._img_w - w)))
+                ny0 = float(np.clip(y0 + dy, 0.0, max(0.0, self._img_h - h)))
+                self._roi = ZStackRoi(int(round(nx0)), int(round(ny0)), int(round(w)), int(round(h))).clipped((self._img_h, self._img_w))
+            else:
+                if "l" in self._roi_edit_mode:
+                    x0 = min(x1 - 8.0, max(0.0, x0 + dx))
+                if "r" in self._roi_edit_mode:
+                    x1 = max(x0 + 8.0, min(float(self._img_w), x1 + dx))
+                if "t" in self._roi_edit_mode:
+                    y0 = min(y1 - 8.0, max(0.0, y0 + dy))
+                if "b" in self._roi_edit_mode:
+                    y1 = max(y0 + 8.0, min(float(self._img_h), y1 + dy))
+                self._roi = ZStackRoi(int(round(x0)), int(round(y0)), int(round(x1 - x0)), int(round(y1 - y0))).clipped((self._img_h, self._img_w))
             self.update()
         elif self._panning:
             delta = pos - self._pan_start_pos
@@ -283,8 +344,17 @@ class ZStackImageCanvas(QWidget):
                 self._fit_pending = False
                 self._user_zoomed = True
                 self.update()
+        elif not self._roi_draw_mode:
+            hit = self._hit_test_roi_handle(pos)
+            if hit in ("tl", "br"):
+                self.setCursor(Qt.SizeFDiagCursor)
+            elif hit in ("tr", "bl"):
+                self.setCursor(Qt.SizeBDiagCursor)
+            elif hit == "move":
+                self.setCursor(Qt.SizeAllCursor)
+            else:
+                self.setCursor(Qt.ArrowCursor)
 
-        img_pt = self._widget_to_image(pos)
         if 0.0 <= img_pt.x() < self._img_w and 0.0 <= img_pt.y() < self._img_h:
             self.pixelHovered.emit(float(img_pt.x()), float(img_pt.y()))
 
@@ -302,6 +372,12 @@ class ZStackImageCanvas(QWidget):
                 roi = ZStackRoi(x0, y0, x1 - x0, y1 - y0).clipped((self._img_h, self._img_w))
                 self._roi = roi
                 self.roiChanged.emit(roi)
+            self.update()
+        if self._roi_edit_mode is not None:
+            self._roi_edit_mode = None
+            self._roi_edit_initial = None
+            if self._roi is not None:
+                self.roiChanged.emit(self._roi)
             self.update()
         if self._panning:
             self._panning = False
@@ -339,9 +415,7 @@ class ZStackImageCanvas(QWidget):
             p1 = self._image_to_widget(self._drag_current_img)
             roi_to_draw = QRectF(p0, p1).normalized()
         elif self._roi is not None:
-            tl = self._image_to_widget(QPointF(self._roi.x, self._roi.y))
-            br = self._image_to_widget(QPointF(self._roi.x + self._roi.width, self._roi.y + self._roi.height))
-            roi_to_draw = QRectF(tl, br)
+            roi_to_draw = self._roi_widget_rect()
 
         if roi_to_draw is not None:
             pen = QPen(QColor("#00D4FF"), 1.8, Qt.DashLine)
@@ -354,9 +428,17 @@ class ZStackImageCanvas(QWidget):
                 painter.drawEllipse(QPointF(cx, cy), r_out, r_out)
                 if self._roi_shape in {"Annulus", "Caliper Circle"}:
                     painter.setBrush(Qt.NoBrush)
-                    painter.drawEllipse(QPointF(cx, cy), r_out * 0.60, r_out * 0.60)
+                    painter.drawEllipse(QPointF(cx, cy), r_out * self._roi_inner_ratio, r_out * self._roi_inner_ratio)
+            elif self._roi_shape == "Ellipse":
+                painter.drawEllipse(roi_to_draw)
             else:
                 painter.drawRect(roi_to_draw)
+            # 4 corner drag handles for direct resize (matching SOMA main canvas UX)
+            if self._drag_origin_img is None:
+                painter.setPen(QPen(QColor("#0F172A"), 1.0))
+                painter.setBrush(QColor("#22D3EE"))
+                for pt in (roi_to_draw.topLeft(), roi_to_draw.topRight(), roi_to_draw.bottomLeft(), roi_to_draw.bottomRight()):
+                    painter.drawRect(QRectF(pt.x() - 3.5, pt.y() - 3.5, 7.0, 7.0))
 
         # Robust center overlay
         if self._center_result is not None and self._center_result.validity is Validity.VALID:
@@ -678,6 +760,7 @@ class ZStackWorkbenchDialog(QDialog):
         self._drift_rows: List[dict] = []
         self._center_result: Optional[RobustCenterResult] = None
         self._roi: Optional[ZStackRoi] = None
+        self._soma_roi = None
         self._worker: Optional[ZStackWorker] = None
 
         self._build_ui()
@@ -925,6 +1008,10 @@ class ZStackWorkbenchDialog(QDialog):
 
         soma_form = QFormLayout()
         soma_form.setSpacing(4)
+        self.main_roi_combo = QComboBox()
+        self.main_roi_combo.addItem("自定义 / 框选", None)
+        self.main_roi_combo.setToolTip("直接复用 SOMA 主页面已经画好的精确 ROI（含内径比、角度、卡尺等配置）")
+        self.main_roi_combo.currentIndexChanged.connect(self._on_main_roi_selected)
         self.soma_roi_type_combo = QComboBox()
         self.soma_roi_type_combo.addItem("稳健中心", "Robust Center")
         self.soma_roi_type_combo.addItem("区域中心", "Region Center")
@@ -940,6 +1027,7 @@ class ZStackWorkbenchDialog(QDialog):
         self.soma_polarity_combo.addItem("自动", "Auto")
         self.soma_polarity_combo.addItem("亮目标", "Bright")
         self.soma_polarity_combo.addItem("暗目标", "Dark")
+        soma_form.addRow("主页面 ROI", self.main_roi_combo)
         soma_form.addRow("检测算法", self.soma_roi_type_combo)
         soma_form.addRow("目标极性", self.soma_polarity_combo)
         sb_layout.addLayout(soma_form)
@@ -947,6 +1035,7 @@ class ZStackWorkbenchDialog(QDialog):
         roi_btns = QHBoxLayout()
         self.draw_roi_btn = QPushButton("框选 ROI")
         self.draw_roi_btn.setCheckable(True)
+        self.draw_roi_btn.setToolTip("在画布上拖出 ROI；已有 ROI 可直接拖内部移动、拖四角手柄微调大小")
         self.draw_roi_btn.toggled.connect(self.canvas.set_roi_draw_mode)
         self.clear_roi_btn = QPushButton("清除")
         self.clear_roi_btn.clicked.connect(self.clear_roi)
@@ -954,8 +1043,8 @@ class ZStackWorkbenchDialog(QDialog):
         roi_btns.addWidget(self.clear_roi_btn)
         sb_layout.addLayout(roi_btns)
 
-        self.sync_soma_params_btn = QPushButton("同步 SOMA 主页面参数")
-        self.sync_soma_params_btn.setToolTip("继承主页面当前的高斯平滑、Canny、最小梯度、RANSAC、卡尺数与极性配置")
+        self.sync_soma_params_btn = QPushButton("同步主页面参数与 ROI")
+        self.sync_soma_params_btn.setToolTip("同步主页面当前的像素标定、边缘/拟合参数以及已绘制的 ROI 列表")
         self.sync_soma_params_btn.clicked.connect(lambda: self._sync_pixel_sizes_from_main(notify=True))
         sb_layout.addWidget(self.sync_soma_params_btn)
 
@@ -1068,8 +1157,44 @@ class ZStackWorkbenchDialog(QDialog):
                 )
         else:
             self.soma_sync_summary_label.setText("当前使用 SOMA 默认边缘/拟合参数（未关联主页面）")
-            if notify:
-                self.status_label.setText("未关联 SOMA 主页面，保持默认参数")
+        self._refresh_main_rois()
+
+    def _refresh_main_rois(self) -> None:
+        if not hasattr(self, "main_roi_combo"):
+            return
+        self.main_roi_combo.blockSignals(True)
+        self.main_roi_combo.clear()
+        self.main_roi_combo.addItem("自定义 / 框选", None)
+        mw = self.main_window
+        if mw is not None and hasattr(mw, "marks"):
+            mark_id = mw._current_mark_id() if hasattr(mw, "_current_mark_id") else "Mark1"
+            mark = getattr(mw, "marks", {}).get(mark_id)
+            if mark is not None:
+                layer_names = {"upper": "上层", "lower": "下层"}
+                for lyr in ("upper", "lower"):
+                    for idx, entry in enumerate(mark.roi_entries(lyr), 1):
+                        r = entry.roi.normalized()
+                        label = f"{layer_names[lyr]} ROI {idx} ({r.roi_type})"
+                        self.main_roi_combo.addItem(label, deepcopy(r))
+        self.main_roi_combo.blockSignals(False)
+
+    def _on_main_roi_selected(self, index: int) -> None:
+        soma_roi = self.main_roi_combo.itemData(index)
+        if soma_roi is None:
+            return
+        r = deepcopy(soma_roi).normalized()
+        self._soma_roi = r
+        zroi = ZStackRoi(int(round(r.x)), int(round(r.y)), max(8, int(round(r.w))), max(8, int(round(r.h))))
+        if self._dataset is not None:
+            zroi = zroi.clipped(self._dataset.image_shape)
+        self._roi = zroi
+        idx = self.soma_roi_type_combo.findData(r.roi_type)
+        if idx >= 0:
+            self.soma_roi_type_combo.setCurrentIndex(idx)
+        self.canvas.set_roi_shape(r.roi_type, getattr(r, "inner_ratio", 0.60))
+        self.canvas.set_roi(zroi)
+        self.roi_info_label.setText(f"复用主页面：{r.roi_type} ({zroi.width}×{zroi.height} px)")
+        self.status_label.setText(f"已复用主页面 ROI：{self.main_roi_combo.currentText()}")
 
     def current_soma_params(self) -> DetectionParams:
         base = getattr(self.main_window, "params", None)
@@ -1283,7 +1408,7 @@ class ZStackWorkbenchDialog(QDialog):
             )
         else:
             if params.roi is None:
-                QMessageBox.information(self, "ROI 中心漂移", "请先点击「框选 ROI」并在图像上框选目标。")
+                QMessageBox.information(self, "ROI 中心漂移", "请先在右侧选择「主页面 ROI」，或点击「框选 ROI」在图像上框选目标。")
                 return
             self._start_worker(
                 "drift",
@@ -1292,6 +1417,7 @@ class ZStackWorkbenchDialog(QDialog):
                 params,
                 soma_params=self.current_soma_params(),
                 soma_config=getattr(self.main_window, "config", None),
+                soma_roi=self._soma_roi,
                 roi_type=self.current_roi_type(),
                 _pass_cancel=True,
                 _pass_progress=True,
@@ -1309,6 +1435,7 @@ class ZStackWorkbenchDialog(QDialog):
             roi,
             soma_params=self.current_soma_params(),
             soma_config=getattr(self.main_window, "config", None),
+            soma_roi=self._soma_roi,
             pixel_size_x_um=float(self.px_x_spin.value()),
             pixel_size_y_um=float(self.px_y_spin.value()),
             roi_type=self.current_roi_type(),
@@ -1410,9 +1537,14 @@ class ZStackWorkbenchDialog(QDialog):
 
     def clear_roi(self) -> None:
         self._roi = None
+        self._soma_roi = None
+        if hasattr(self, "main_roi_combo"):
+            self.main_roi_combo.blockSignals(True)
+            self.main_roi_combo.setCurrentIndex(0)
+            self.main_roi_combo.blockSignals(False)
         self.canvas.set_roi(None)
         self.canvas.set_center_overlay(None)
-        self.roi_info_label.setText("当前：全图")
+        self.roi_info_label.setText("当前 ROI：全图")
 
     def _on_canvas_hovered(self, x_px: float, y_px: float) -> None:
         px_x = float(self.px_x_spin.value())
