@@ -1674,6 +1674,17 @@ class ZStackWorkbenchDialog(QDialog):
         self.status_label.setText(f"已导出 {len(written)} 个文件至 {out_dir}")
         QMessageBox.information(self, "导出完成", f"已导出 {len(written)} 个结果文件到：\n{out_dir}")
 
+    def keyPressEvent(self, event) -> None:
+        if event.key() in (Qt.Key_Left, Qt.Key_Right) and self._dataset is not None:
+            from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QLineEdit
+
+            fw = QApplication.focusWidget()
+            if not isinstance(fw, (QLineEdit, QAbstractSpinBox, QSlider)):
+                self._step_layer(-1 if event.key() == Qt.Key_Left else 1)
+                event.accept()
+                return
+        super().keyPressEvent(event)
+
     def closeEvent(self, event) -> None:
         if self.is_worker_running():
             self.cancel_running_task()

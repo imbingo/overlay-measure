@@ -2134,3 +2134,23 @@ class ImageDiagnosticsDialog(QDialog):
             out = out.with_suffix(".csv")
         out.write_text(content, encoding="utf-8-sig")
         self.status_label.setText(f"已导出 CSV：{out.name}")
+
+    def keyPressEvent(self, event):
+        if (
+            event.key() in (Qt.Key_Left, Qt.Key_Right)
+            and self._active_tab == 2
+            and self._sweep_summary is not None
+            and self._sweep_summary.points
+        ):
+            from PySide6.QtWidgets import QAbstractSpinBox, QLineEdit, QSlider
+
+            fw = QApplication.focusWidget()
+            if not isinstance(fw, (QLineEdit, QAbstractSpinBox, QSlider)):
+                n = len(self._sweep_summary.points)
+                cur = self._sweep_selected_idx if 0 <= self._sweep_selected_idx < n else 0
+                nxt = max(0, min(n - 1, cur + (-1 if event.key() == Qt.Key_Left else 1)))
+                if nxt != cur:
+                    self._select_sweep_frame(nxt)
+                event.accept()
+                return
+        super().keyPressEvent(event)
