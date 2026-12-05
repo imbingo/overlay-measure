@@ -847,15 +847,15 @@ class ZStackWorkbenchDialog(QDialog):
         # --- Right Compact Sidebar ---
         sidebar_frame = QFrame()
         sidebar_frame.setObjectName("zstackSidebar")
-        sidebar_frame.setMinimumWidth(268)
-        sidebar_frame.setMaximumWidth(304)
+        sidebar_frame.setMinimumWidth(284)
+        sidebar_frame.setMaximumWidth(324)
         sb_scroll = QScrollArea()
         sb_scroll.setWidgetResizable(True)
         sb_scroll.setFrameShape(QFrame.NoFrame)
         sb_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         sb_inner = QWidget()
         sb_layout = QVBoxLayout(sb_inner)
-        sb_layout.setContentsMargins(10, 8, 12, 8)
+        sb_layout.setContentsMargins(10, 8, 18, 8)
         sb_layout.setSpacing(6)
 
         sec1 = QLabel("标定与 Z 轴参数")
@@ -1216,11 +1216,14 @@ class ZStackWorkbenchDialog(QDialog):
         paths = [str(p) for p in self._dataset.ordered_files]
         tab = self.mode_tabs.currentIndex()
         if tab == 0:
+            from dataclasses import replace
+
+            fov_params = replace(params, roi=None)
             self._start_worker(
                 "topography",
                 build_height_map,
                 paths,
-                params,
+                fov_params,
                 _pass_cancel=True,
                 _pass_progress=True,
             )
@@ -1357,6 +1360,8 @@ class ZStackWorkbenchDialog(QDialog):
     def _on_roi_changed(self, roi: ZStackRoi) -> None:
         self._roi = roi
         self.roi_info_label.setText(f"ROI：({roi.x}, {roi.y}) · {roi.width}×{roi.height} px")
+        if self.draw_roi_btn.isChecked():
+            self.draw_roi_btn.setChecked(False)
 
     def clear_roi(self) -> None:
         self._roi = None
