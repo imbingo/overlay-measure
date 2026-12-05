@@ -190,6 +190,41 @@ class MainWindowWorkflowMixin:
             dialog.raise_()
             dialog.activateWindow()
 
+        def start_zstack_workbench(self):
+            if self.operation_mode != "Engineering" or self._calculation_running:
+                QMessageBox.information(self, "Z-stack 分析", "请在工程模式且正式测量空闲时打开。")
+                return
+            from .zstack.ui_workbench import ZStackWorkbenchDialog
+
+            dialog = getattr(self, "_zstack_dialog", None)
+            if dialog is None:
+                dialog = ZStackWorkbenchDialog(self, self)
+                dialog.imageSentToMain.connect(self._receive_zstack_image)
+                self._zstack_dialog = dialog
+            else:
+                dialog._sync_pixel_sizes_from_main()
+            dialog.show()
+            dialog.raise_()
+            dialog.activateWindow()
+
+        def _receive_zstack_image(self, layer: str, image: ImageData):
+            if self._calculation_running:
+                self._append_log("正在计算，请等待结束后再接收 Z-stack 图像。")
+                return
+            target_layer = "lower" if layer == "lower" else "upper"
+            if target_layer == "lower" and self._current_mode() != "Dual Image":
+                self.mode_combo.setCurrentText("双图模式")
+            mark_id = self._current_mark_id()
+            self._ensure_mark_runtime(mark_id)
+            self._switch_to_single_measurement_after_top_import()
+            self._set_image_for_layer(mark_id, target_layer, image, "single")
+            self._invalidate_image_dependent_results(mark_id, target_layer)
+            self._sync_current_mark_images()
+            self._refresh_auto_selection_combos()
+            self._refresh_all_widgets()
+            layer_name = "上层/单图" if target_layer == "upper" else "下层"
+            self._append_log(f"已从 Z-stack 接收{layer_name}图像：{image.display_name}")
+
         def start_parameter_comparison(self):
             if self.operation_mode != "Engineering" or self._calculation_running:
                 QMessageBox.information(self, "调参对比", "请在工程模式且正式测量空闲时打开。")

@@ -354,6 +354,8 @@ class MainWindowBuilderMixin:
             self.parameter_comparison_action.triggered.connect(self.start_parameter_comparison)
             self.soma_diagnostics_action = self.more_actions_menu.addAction("上下层轮廓对比")
             self.soma_diagnostics_action.triggered.connect(self.start_soma_diagnostics)
+            self.zstack_action = self.more_actions_menu.addAction("Z-stack 分析")
+            self.zstack_action.triggered.connect(self.start_zstack_workbench)
             self.more_actions_menu.addSeparator()
             self.reset_measurement_action = self.more_actions_menu.addAction("重置测量")
             self.more_actions_btn.setMenu(self.more_actions_menu)

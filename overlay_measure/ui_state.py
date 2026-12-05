@@ -168,6 +168,8 @@ class MainWindowStateMixin:
                 self.image_diagnostics_action.setEnabled(not self._calculation_running)
             if hasattr(self, "soma_diagnostics_action"):
                 self.soma_diagnostics_action.setEnabled(not self._calculation_running)
+            if hasattr(self, "zstack_action"):
+                self.zstack_action.setEnabled(not self._calculation_running)
             if hasattr(self, "parameter_comparison_action"):
                 self.parameter_comparison_action.setEnabled(not self._calculation_running)
             self.analyze_roi_btn.setEnabled(

@@ -425,6 +425,10 @@ class MainWindow(
             event.ignore()
             QMessageBox.information(self, "成像诊断", "诊断算法仍在运行，请完成后关闭。")
             return
+        zstack = getattr(self, "_zstack_dialog", None)
+        if zstack is not None and not zstack.close():
+            event.ignore()
+            return
         for thread, worker in (
             (self._preview_thread, self._preview_worker),
             (self._calculation_thread, self._calculation_worker),
