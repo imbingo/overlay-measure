@@ -1452,9 +1452,14 @@ class ImageDiagnosticsDialog(QDialog):
 
     def _refresh_batch_sweep_button(self):
         count = count_batch_images(self.parent())
-        self.sweep_use_batch_btn.setVisible(count > 0)
+        self.sweep_use_batch_btn.setVisible(True)
+        self.sweep_use_batch_btn.setEnabled(count > 0)
         if count > 0:
-            self.sweep_use_batch_btn.setText(f"使用当前批量图 ({count} 张)")
+            self.sweep_use_batch_btn.setText(f"使用主页面批量图 ({count} 张)")
+            self.sweep_use_batch_btn.setToolTip("直接复用 SOMA 主页面「批量测量」已导入的图像序列")
+        else:
+            self.sweep_use_batch_btn.setText("使用主页面批量图")
+            self.sweep_use_batch_btn.setToolTip("请先在 SOMA 主页面「批量测量」导入多张图像，即可在此一键复用")
 
     def sync_from_main(self, preferred_layer: Optional[str] = None):
         self._refresh_batch_sweep_button()

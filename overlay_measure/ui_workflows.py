@@ -203,6 +203,7 @@ class MainWindowWorkflowMixin:
                 self._zstack_dialog = dialog
             else:
                 dialog._sync_pixel_sizes_from_main()
+            dialog.refresh_batch_import_button()
             dialog.show()
             dialog.raise_()
             dialog.activateWindow()

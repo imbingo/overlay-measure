@@ -62,7 +62,7 @@ from .focus_core import (
     detect_soma_center,
     normalize_to_255,
 )
-from .image_io import compute_zen_mip, discover_zstack, read_gray
+from .image_io import compute_zen_mip, discover_zstack, discover_zstack_from_paths, read_gray
 from .models import (
     DatasetIdentity,
     FocusAnalysisResult,
@@ -682,6 +682,7 @@ class ZStackWorkbenchDialog(QDialog):
 
         self._build_ui()
         self._sync_pixel_sizes_from_main(notify=False)
+        self.refresh_batch_import_button()
         theme_manager().register(self)
 
     def _build_ui(self) -> None:
@@ -706,9 +707,14 @@ class ZStackWorkbenchDialog(QDialog):
         top_row.setContentsMargins(8, 6, 8, 6)
         top_row.setSpacing(6)
 
-        self.import_dir_btn = QPushButton("导入 Z-stack 文件夹")
+        self.import_dir_btn = QPushButton("导入文件夹")
         self.import_dir_btn.setObjectName("primaryButton")
+        self.import_dir_btn.setToolTip("从本地选择一个包含 Z-stack 切片图像的文件夹")
         self.import_dir_btn.clicked.connect(self.prompt_import_folder)
+
+        self.use_batch_btn = QPushButton("使用主页面批量图")
+        self.use_batch_btn.setEnabled(False)
+        self.use_batch_btn.clicked.connect(self.load_from_main_batch)
 
         self.dataset_badge = QLabel("未加载数据集")
         self.dataset_badge.setObjectName("statusCaption")
@@ -748,6 +754,7 @@ class ZStackWorkbenchDialog(QDialog):
         self.export_btn.clicked.connect(self.export_results)
 
         top_row.addWidget(self.import_dir_btn)
+        top_row.addWidget(self.use_batch_btn)
         top_row.addWidget(self.dataset_badge, stretch=1)
         top_row.addWidget(self.prev_layer_btn)
         top_row.addWidget(self.layer_spin)
@@ -1100,6 +1107,40 @@ class ZStackWorkbenchDialog(QDialog):
         if directory:
             self.load_folder(directory)
 
+    def refresh_batch_import_button(self) -> None:
+        from ..exposure_sweep import count_batch_images
+
+        count = count_batch_images(self.main_window)
+        busy = self.is_worker_running()
+        self.use_batch_btn.setEnabled((not busy) and count >= 2)
+        if count >= 2:
+            self.use_batch_btn.setText(f"使用批量图 ({count} 张)")
+            self.use_batch_btn.setToolTip("直接复用 SOMA 主页面「批量测量」已导入的图像序列作为 Z-stack")
+        else:
+            self.use_batch_btn.setText("使用主页面批量图")
+            self.use_batch_btn.setToolTip("请先在 SOMA 主页面「批量测量」导入至少 2 张图像，即可在此一键复用")
+
+    def load_from_main_batch(self) -> None:
+        if self.is_worker_running():
+            QMessageBox.information(self, "Z-stack", "已有任务正在运行，请等待完成或取消。")
+            return
+        from ..batch_image_store import image_path
+        from ..exposure_sweep import _batch_items_for
+
+        items = _batch_items_for(self.main_window)
+        paths = [p for item in items if (p := image_path(item))]
+        if len(paths) < 2:
+            QMessageBox.information(self, "Z-stack", "主页面批量列表中至少需要 2 张可用图像。")
+            return
+
+        def _load_batch_job(file_paths: List[str]):
+            identity = discover_zstack_from_paths(file_paths, label="主页面批量图")
+            mip = compute_zen_mip(identity.ordered_files)
+            first = read_gray(identity.ordered_files[0])
+            return identity, mip, first
+
+        self._start_worker("load", _load_batch_job, paths)
+
     def load_folder(self, directory: str | Path) -> None:
         if self.is_worker_running():
             QMessageBox.information(self, "Z-stack", "已有任务正在运行，请等待完成或取消。")
@@ -1124,6 +1165,10 @@ class ZStackWorkbenchDialog(QDialog):
 
     def _set_busy(self, busy: bool, message: str = "") -> None:
         self.import_dir_btn.setEnabled(not busy)
+        if busy:
+            self.use_batch_btn.setEnabled(False)
+        else:
+            self.refresh_batch_import_button()
         self.run_analysis_btn.setEnabled((not busy) and self._dataset is not None)
         self.single_center_btn.setEnabled((not busy) and self._dataset is not None)
         self.cancel_btn.setEnabled(busy)

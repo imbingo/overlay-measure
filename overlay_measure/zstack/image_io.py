@@ -54,21 +54,18 @@ def compute_zen_mip(paths: Sequence[Path | str]) -> np.ndarray:
     return projection
 
 
-def discover_zstack(directory: str | Path) -> DatasetIdentity:
-    root = Path(directory).resolve()
-    if not root.is_dir():
-        raise ValueError(f"目录不存在：{directory}")
-    paths = tuple(
+def discover_zstack_from_paths(paths: Sequence[str | Path], label: str = "主页面批量图") -> DatasetIdentity:
+    resolved = tuple(
         sorted(
-            (p for p in root.iterdir() if p.is_file() and p.suffix.lower() in SUPPORTED_EXTENSIONS),
+            (Path(p).resolve() for p in paths if Path(p).is_file() and Path(p).suffix.lower() in SUPPORTED_EXTENSIONS),
             key=lambda p: natural_key(p.name),
         )
     )
-    if len(paths) < 2:
-        raise ValueError("文件夹中至少需要两张受支持的 Z-stack 图像（tif/png/jpg/bmp）。")
-    first = read_gray(paths[0])
+    if len(resolved) < 2:
+        raise ValueError("至少需要两张受支持的图像文件（tif/png/jpg/bmp）才能组成 Z-stack。")
+    first = read_gray(resolved[0])
     digest = hashlib.sha256()
-    for path in paths:
+    for path in resolved:
         image = read_gray(path)
         if image.shape != first.shape:
             raise ValueError(f"图像尺寸不一致：{path.name} 为 {image.shape}，预期 {first.shape}")
@@ -76,4 +73,15 @@ def discover_zstack(directory: str | Path) -> DatasetIdentity:
         digest.update(str(path.stat().st_size).encode("ascii"))
         with path.open("rb") as stream:
             digest.update(stream.read(65536))
-    return DatasetIdentity(root, paths, (int(first.shape[0]), int(first.shape[1])), str(first.dtype), digest.hexdigest())
+    root = resolved[0].parent if resolved else Path(label)
+    return DatasetIdentity(root, resolved, (int(first.shape[0]), int(first.shape[1])), str(first.dtype), digest.hexdigest())
+
+
+def discover_zstack(directory: str | Path) -> DatasetIdentity:
+    root = Path(directory).resolve()
+    if not root.is_dir():
+        raise ValueError(f"目录不存在：{directory}")
+    paths = tuple(p for p in root.iterdir() if p.is_file() and p.suffix.lower() in SUPPORTED_EXTENSIONS)
+    if len(paths) < 2:
+        raise ValueError("文件夹中至少需要两张受支持的 Z-stack 图像（tif/png/jpg/bmp）。")
+    return discover_zstack_from_paths(paths, label=root.name)
