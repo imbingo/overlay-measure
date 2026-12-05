@@ -125,7 +125,7 @@ class ZStackImageCanvas(QWidget):
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
-        self.setMinimumSize(420, 320)
+        self.setMinimumSize(300, 200)
         self.setMouseTracking(True)
         self._qimage: Optional[QImage] = None
         self._rgb_ref: Optional[np.ndarray] = None
@@ -135,6 +135,7 @@ class ZStackImageCanvas(QWidget):
         self._zoom = 1.0
         self._pan = QPointF(0.0, 0.0)
         self._fit_pending = True
+        self._user_zoomed = False
 
         self._roi_draw_mode = False
         self._roi: Optional[ZStackRoi] = None
@@ -142,6 +143,7 @@ class ZStackImageCanvas(QWidget):
         self._drag_origin_img: Optional[QPointF] = None
         self._drag_current_img: Optional[QPointF] = None
         self._panning = False
+        self._pan_moved = False
         self._pan_start_pos = QPointF(0.0, 0.0)
         self._pan_start_offset = QPointF(0.0, 0.0)
 
@@ -164,6 +166,7 @@ class ZStackImageCanvas(QWidget):
         self._img_w, self._img_h = w, h
         if reset_view or size_changed:
             self._fit_pending = True
+            self._user_zoomed = False
         self.update()
 
     def set_gray_image(self, gray: np.ndarray, *, reset_view: bool = False) -> None:
@@ -171,12 +174,17 @@ class ZStackImageCanvas(QWidget):
         self.set_rgb_image(u8, reset_view=reset_view)
 
     def set_colorbar(self, z_min: float, z_max: float, colormap_key: str, unit_label: str) -> None:
+        was_none = self._colorbar is None
         self._colorbar = (float(z_min), float(z_max), str(colormap_key), str(unit_label))
+        if was_none and not self._user_zoomed:
+            self._fit_pending = True
         self.update()
 
     def clear_colorbar(self) -> None:
         if self._colorbar is not None:
             self._colorbar = None
+            if not self._user_zoomed:
+                self._fit_pending = True
             self.update()
 
     def set_roi_draw_mode(self, enabled: bool) -> None:
@@ -206,10 +214,11 @@ class ZStackImageCanvas(QWidget):
             vp.top() + (vp.height() - draw_h) * 0.5,
         )
         self._fit_pending = False
+        self._user_zoomed = False
         self.update()
 
     def _viewport_rect(self) -> QRectF:
-        right_pad = 86.0 if self._colorbar is not None else 12.0
+        right_pad = 92.0 if self._colorbar is not None else 12.0
         return QRectF(12.0, 12.0, max(20.0, self.width() - 12.0 - right_pad), max(20.0, self.height() - 24.0))
 
     def _widget_to_image(self, pos: QPointF) -> QPointF:
@@ -220,7 +229,7 @@ class ZStackImageCanvas(QWidget):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        if self._fit_pending and self._img_w > 0:
+        if (self._fit_pending or not self._user_zoomed) and self._img_w > 0:
             self.fit_to_view()
 
     def wheelEvent(self, event: QWheelEvent) -> None:
@@ -235,6 +244,7 @@ class ZStackImageCanvas(QWidget):
         self._zoom = float(np.clip(self._zoom * factor, 0.05, 40.0))
         self._pan = QPointF(pos.x() - before.x() * self._zoom, pos.y() - before.y() * self._zoom)
         self._fit_pending = False
+        self._user_zoomed = True
         self.update()
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
@@ -253,6 +263,7 @@ class ZStackImageCanvas(QWidget):
             return
         if event.button() in (Qt.LeftButton, Qt.MiddleButton):
             self._panning = True
+            self._pan_moved = False
             self._pan_start_pos = pos
             self._pan_start_offset = QPointF(self._pan)
             self.setCursor(Qt.ClosedHandCursor)
@@ -266,9 +277,12 @@ class ZStackImageCanvas(QWidget):
             self.update()
         elif self._panning:
             delta = pos - self._pan_start_pos
-            self._pan = self._pan_start_offset + delta
-            self._fit_pending = False
-            self.update()
+            if self._pan_moved or (abs(delta.x()) + abs(delta.y())) >= 3.0:
+                self._pan_moved = True
+                self._pan = self._pan_start_offset + delta
+                self._fit_pending = False
+                self._user_zoomed = True
+                self.update()
 
         img_pt = self._widget_to_image(pos)
         if 0.0 <= img_pt.x() < self._img_w and 0.0 <= img_pt.y() < self._img_h:
@@ -639,8 +653,20 @@ class ZStackWorkbenchDialog(QDialog):
         super().__init__(parent or main_window)
         self.main_window = main_window
         self.setWindowTitle("SOMA · Z-stack 焦面与高度融合分析")
-        self.resize(1240, 800)
+        self.setWindowFlags(self.windowFlags() | Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint)
+        self.setMinimumSize(860, 560)
+        from PySide6.QtWidgets import QApplication, QSizePolicy
+
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            w = min(1160, max(860, avail.width() - 80))
+            h = min(740, max(560, avail.height() - 80))
+            self.resize(w, h)
+        else:
+            self.resize(1120, 700)
         self.setModal(False)
+        self._size_policy_cls = QSizePolicy
 
         self._dataset: Optional[DatasetIdentity] = None
         self._mip_image: Optional[np.ndarray] = None
@@ -655,7 +681,7 @@ class ZStackWorkbenchDialog(QDialog):
         self._worker: Optional[ZStackWorker] = None
 
         self._build_ui()
-        self._sync_pixel_sizes_from_main()
+        self._sync_pixel_sizes_from_main(notify=False)
         theme_manager().register(self)
 
     def _build_ui(self) -> None:
@@ -670,15 +696,15 @@ class ZStackWorkbenchDialog(QDialog):
         )
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(10, 10, 10, 8)
-        root.setSpacing(8)
+        root.setContentsMargins(8, 8, 8, 6)
+        root.setSpacing(6)
 
         # --- Top Bar ---
         top_bar = QFrame()
         top_bar.setObjectName("zstackTopBar")
         top_row = QHBoxLayout(top_bar)
-        top_row.setContentsMargins(10, 7, 10, 7)
-        top_row.setSpacing(8)
+        top_row.setContentsMargins(8, 6, 8, 6)
+        top_row.setSpacing(6)
 
         self.import_dir_btn = QPushButton("导入 Z-stack 文件夹")
         self.import_dir_btn.setObjectName("primaryButton")
@@ -686,6 +712,8 @@ class ZStackWorkbenchDialog(QDialog):
 
         self.dataset_badge = QLabel("未加载数据集")
         self.dataset_badge.setObjectName("statusCaption")
+        self.dataset_badge.setMinimumWidth(40)
+        self.dataset_badge.setSizePolicy(self._size_policy_cls.Ignored, self._size_policy_cls.Preferred)
 
         self.prev_layer_btn = QToolButton()
         self.prev_layer_btn.setText("‹")
@@ -708,6 +736,7 @@ class ZStackWorkbenchDialog(QDialog):
         self.send_main_btn = QToolButton()
         self.send_main_btn.setText("发送到主页面")
         self.send_main_btn.setPopupMode(QToolButton.InstantPopup)
+        self.send_main_btn.setStyleSheet("padding-right: 18px;")
         self.send_main_btn.setEnabled(False)
         send_menu = QMenu(self.send_main_btn)
         send_menu.addAction("设为上层 / 单图", lambda: self.send_current_image_to_main("upper"))
@@ -719,13 +748,11 @@ class ZStackWorkbenchDialog(QDialog):
         self.export_btn.clicked.connect(self.export_results)
 
         top_row.addWidget(self.import_dir_btn)
-        top_row.addWidget(self.dataset_badge)
-        top_row.addStretch(1)
+        top_row.addWidget(self.dataset_badge, stretch=1)
         top_row.addWidget(self.prev_layer_btn)
         top_row.addWidget(self.layer_spin)
         top_row.addWidget(self.next_layer_btn)
         top_row.addWidget(self.mip_toggle_btn)
-        top_row.addSpacing(6)
         top_row.addWidget(self.send_main_btn)
         top_row.addWidget(self.export_btn)
         root.addWidget(top_bar)
@@ -751,25 +778,26 @@ class ZStackWorkbenchDialog(QDialog):
         self.fov_toolbar = QWidget()
         fov_row = QHBoxLayout(self.fov_toolbar)
         fov_row.setContentsMargins(2, 0, 2, 0)
-        fov_row.setSpacing(8)
-        fov_row.addWidget(QLabel("显示模式"))
+        fov_row.setSpacing(6)
+        fov_row.addWidget(QLabel("显示"))
         self.view_mode_combo = QComboBox()
         self.view_mode_combo.addItem("高度纹理融合 (Sensofar)", "sensofar_fusion")
         self.view_mode_combo.addItem("残差纹理融合 (去倾斜)", "residual_fusion")
         self.view_mode_combo.addItem("纯光学投影 (MIP/EDF)", "optical")
         self.view_mode_combo.addItem("纯高度热力图", "height")
         self.view_mode_combo.addItem("平面残差热力图", "residual")
+        self.view_mode_combo.setMinimumWidth(145)
         self.view_mode_combo.currentIndexChanged.connect(self._refresh_topography_view)
         fov_row.addWidget(self.view_mode_combo)
 
-        fov_row.addWidget(QLabel("透明度"))
+        fov_row.addWidget(QLabel("透明"))
         self.opacity_slider = QSlider(Qt.Horizontal)
         self.opacity_slider.setRange(0, 100)
         self.opacity_slider.setValue(55)
-        self.opacity_slider.setFixedWidth(120)
+        self.opacity_slider.setFixedWidth(92)
         self.opacity_slider.valueChanged.connect(self._on_opacity_changed)
         self.opacity_label = QLabel("55%")
-        self.opacity_label.setFixedWidth(34)
+        self.opacity_label.setFixedWidth(32)
         fov_row.addWidget(self.opacity_slider)
         fov_row.addWidget(self.opacity_label)
 
@@ -777,6 +805,7 @@ class ZStackWorkbenchDialog(QDialog):
         self.colormap_combo = QComboBox()
         for key, label, _ in COLORMAP_OPTIONS:
             self.colormap_combo.addItem(label, key)
+        self.colormap_combo.setMinimumWidth(115)
         self.colormap_combo.currentIndexChanged.connect(self._refresh_topography_view)
         fov_row.addWidget(self.colormap_combo)
         fov_row.addStretch(1)
@@ -788,7 +817,7 @@ class ZStackWorkbenchDialog(QDialog):
 
         # 4 KPI Cards Row (dynamically updates per active tab)
         kpi_row = QHBoxLayout()
-        kpi_row.setSpacing(8)
+        kpi_row.setSpacing(6)
         self._kpi_cards: List[Tuple[QFrame, QLabel, QLabel]] = []
         for default_title in ("Rx 倾斜 (°)", "Ry 倾斜 (°)", "平面残差 PV (μm)", "平面残差 RMS (μm)"):
             card, val_lbl = _make_kpi_card(default_title)
@@ -803,6 +832,7 @@ class ZStackWorkbenchDialog(QDialog):
         self.canvas.roiChanged.connect(self._on_roi_changed)
 
         self.curve_widget = ZStackCurveWidget()
+        self.curve_widget.setMinimumHeight(140)
         self.curve_widget.setVisible(False)
 
         self.view_splitter = QSplitter(Qt.Vertical)
@@ -817,21 +847,23 @@ class ZStackWorkbenchDialog(QDialog):
         # --- Right Compact Sidebar ---
         sidebar_frame = QFrame()
         sidebar_frame.setObjectName("zstackSidebar")
-        sidebar_frame.setFixedWidth(268)
+        sidebar_frame.setMinimumWidth(268)
+        sidebar_frame.setMaximumWidth(304)
         sb_scroll = QScrollArea()
         sb_scroll.setWidgetResizable(True)
         sb_scroll.setFrameShape(QFrame.NoFrame)
+        sb_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         sb_inner = QWidget()
         sb_layout = QVBoxLayout(sb_inner)
-        sb_layout.setContentsMargins(12, 12, 12, 12)
-        sb_layout.setSpacing(10)
+        sb_layout.setContentsMargins(10, 8, 12, 8)
+        sb_layout.setSpacing(6)
 
         sec1 = QLabel("标定与 Z 轴参数")
         sec1.setStyleSheet("font-weight: 600;")
         sb_layout.addWidget(sec1)
 
         cal_form = QFormLayout()
-        cal_form.setSpacing(6)
+        cal_form.setSpacing(4)
         self.z_start_spin = QDoubleSpinBox()
         self.z_start_spin.setRange(-100000.0, 100000.0)
         self.z_start_spin.setDecimals(3)
@@ -862,7 +894,7 @@ class ZStackWorkbenchDialog(QDialog):
         sb_layout.addWidget(sec2)
 
         ana_form = QFormLayout()
-        ana_form.setSpacing(6)
+        ana_form.setSpacing(4)
         self.projection_combo = QComboBox()
         self.projection_combo.addItems(["ZEN MIP", "Gaussian EDF"])
         self.focus_source_combo = QComboBox()
@@ -885,15 +917,15 @@ class ZStackWorkbenchDialog(QDialog):
         sb_layout.addWidget(sec3)
 
         soma_form = QFormLayout()
-        soma_form.setSpacing(6)
+        soma_form.setSpacing(4)
         self.soma_roi_type_combo = QComboBox()
-        self.soma_roi_type_combo.addItem("稳健中心 (Robust Center)", "Robust Center")
-        self.soma_roi_type_combo.addItem("区域中心 (Region Center)", "Region Center")
-        self.soma_roi_type_combo.addItem("圆拟合 (Circle)", "Circle")
-        self.soma_roi_type_combo.addItem("径向卡尺圆 (Caliper)", "Caliper Circle")
-        self.soma_roi_type_combo.addItem("环形圆拟合 (Annulus)", "Annulus")
-        self.soma_roi_type_combo.addItem("椭圆拟合 (Ellipse)", "Ellipse")
-        self.soma_roi_type_combo.addItem("矩形拟合 (Rectangle)", "Rectangle")
+        self.soma_roi_type_combo.addItem("稳健中心", "Robust Center")
+        self.soma_roi_type_combo.addItem("区域中心", "Region Center")
+        self.soma_roi_type_combo.addItem("圆拟合 (RANSAC)", "Circle")
+        self.soma_roi_type_combo.addItem("径向卡尺圆", "Caliper Circle")
+        self.soma_roi_type_combo.addItem("环形圆拟合", "Annulus")
+        self.soma_roi_type_combo.addItem("椭圆拟合", "Ellipse")
+        self.soma_roi_type_combo.addItem("矩形拟合", "Rectangle")
         self.soma_roi_type_combo.currentIndexChanged.connect(
             lambda *_: self.canvas.set_roi_shape(str(self.soma_roi_type_combo.currentData() or "Robust Center"))
         )
@@ -917,35 +949,51 @@ class ZStackWorkbenchDialog(QDialog):
 
         self.sync_soma_params_btn = QPushButton("同步 SOMA 主页面参数")
         self.sync_soma_params_btn.setToolTip("继承主页面当前的高斯平滑、Canny、最小梯度、RANSAC、卡尺数与极性配置")
-        self.sync_soma_params_btn.clicked.connect(self._sync_pixel_sizes_from_main)
+        self.sync_soma_params_btn.clicked.connect(lambda: self._sync_pixel_sizes_from_main(notify=True))
         sb_layout.addWidget(self.sync_soma_params_btn)
 
-        self.roi_info_label = QLabel("当前：全图")
+        self.soma_sync_summary_label = QLabel("未连接主页面（使用默认参数）")
+        self.soma_sync_summary_label.setObjectName("statusCaption")
+        self.soma_sync_summary_label.setWordWrap(True)
+        sb_layout.addWidget(self.soma_sync_summary_label)
+
+        self.roi_info_label = QLabel("当前 ROI：全图")
         self.roi_info_label.setObjectName("statusCaption")
         sb_layout.addWidget(self.roi_info_label)
-
         sb_layout.addStretch(1)
+
+        sb_scroll.setWidget(sb_inner)
+
+        # Fixed bottom action footer (always visible even on compact screens)
+        footer = QWidget()
+        footer_layout = QVBoxLayout(footer)
+        footer_layout.setContentsMargins(10, 6, 10, 10)
+        footer_layout.setSpacing(6)
 
         self.run_analysis_btn = QPushButton("运行面型与高度叠加")
         self.run_analysis_btn.setObjectName("primaryButton")
         self.run_analysis_btn.setEnabled(False)
         self.run_analysis_btn.clicked.connect(self.run_active_analysis)
-        sb_layout.addWidget(self.run_analysis_btn)
+        footer_layout.addWidget(self.run_analysis_btn)
 
-        self.single_center_btn = QPushButton("计算当前层中心 (SOMA)")
+        sub_action_row = QHBoxLayout()
+        sub_action_row.setSpacing(6)
+        self.single_center_btn = QPushButton("单层中心")
+        self.single_center_btn.setToolTip("使用当前 SOMA 算法计算当前显示层的目标中心")
         self.single_center_btn.setEnabled(False)
         self.single_center_btn.clicked.connect(self.run_single_layer_center)
-        sb_layout.addWidget(self.single_center_btn)
-
         self.cancel_btn = QPushButton("取消任务")
         self.cancel_btn.setEnabled(False)
         self.cancel_btn.clicked.connect(self.cancel_running_task)
-        sb_layout.addWidget(self.cancel_btn)
+        sub_action_row.addWidget(self.single_center_btn, stretch=1)
+        sub_action_row.addWidget(self.cancel_btn, stretch=1)
+        footer_layout.addLayout(sub_action_row)
 
-        sb_scroll.setWidget(sb_inner)
         sf_layout = QVBoxLayout(sidebar_frame)
         sf_layout.setContentsMargins(0, 0, 0, 0)
-        sf_layout.addWidget(sb_scroll)
+        sf_layout.setSpacing(0)
+        sf_layout.addWidget(sb_scroll, stretch=1)
+        sf_layout.addWidget(footer, stretch=0)
         splitter.addWidget(sidebar_frame)
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 0)
@@ -957,8 +1005,10 @@ class ZStackWorkbenchDialog(QDialog):
         bottom.setSpacing(10)
         self.hover_label = QLabel("移动鼠标查看 (X, Y) 坐标、光学灰度与高度 Z / 残差 ΔZ")
         self.hover_label.setObjectName("statusCaption")
+        self.hover_label.setMinimumWidth(80)
+        self.hover_label.setSizePolicy(self._size_policy_cls.Ignored, self._size_policy_cls.Preferred)
         self.progress_bar = QProgressBar()
-        self.progress_bar.setFixedWidth(160)
+        self.progress_bar.setFixedWidth(150)
         self.progress_bar.setFixedHeight(14)
         self.progress_bar.setVisible(False)
         self.status_label = QLabel("就绪")
@@ -969,7 +1019,7 @@ class ZStackWorkbenchDialog(QDialog):
         root.addLayout(bottom)
 
     # --- Public helpers ---
-    def _sync_pixel_sizes_from_main(self) -> None:
+    def _sync_pixel_sizes_from_main(self, *, notify: bool = False) -> None:
         cfg = getattr(self.main_window, "config", None)
         if cfg is not None:
             px_x = float(getattr(cfg, "pixel_size_x_um", 0.0) or getattr(cfg, "pixel_size_um", 1.0) or 1.0)
@@ -996,6 +1046,23 @@ class ZStackWorkbenchDialog(QDialog):
             pidx = self.soma_polarity_combo.findData(pol)
             if pidx >= 0:
                 self.soma_polarity_combo.setCurrentIndex(pidx)
+            sigma = float(getattr(main_params, "gaussian_sigma_px", 1.0))
+            c_lo = float(getattr(main_params, "canny_low", 40.0))
+            c_hi = float(getattr(main_params, "canny_high", 120.0))
+            gmin = float(getattr(main_params, "min_gradient", 5.0))
+            ransac = "开" if bool(getattr(main_params, "use_ransac", True)) else "关"
+            res_lim = float(getattr(main_params, "residual_limit_px", 2.0))
+            self.soma_sync_summary_label.setText(
+                f"已同步主页面：σ={sigma:.1f} · Canny={c_lo:.0f}/{c_hi:.0f} · 最小梯度={gmin:.1f} · RANSAC={ransac} · 残差≤{res_lim:.1f}px"
+            )
+            if notify:
+                self.status_label.setText(
+                    f"已同步主页面参数（像素 {self.px_x_spin.value():.3f}/{self.px_y_spin.value():.3f} μm/px，{roi_semantic}，极性 {pol}）"
+                )
+        else:
+            self.soma_sync_summary_label.setText("当前使用 SOMA 默认边缘/拟合参数（未关联主页面）")
+            if notify:
+                self.status_label.setText("未关联 SOMA 主页面，保持默认参数")
 
     def current_soma_params(self) -> DetectionParams:
         base = getattr(self.main_window, "params", None)
@@ -1115,6 +1182,7 @@ class ZStackWorkbenchDialog(QDialog):
             self._showing_mip = True
             self.mip_toggle_btn.setChecked(True)
             self._refresh_topography_view()
+            self.canvas.fit_to_view()
             self._refresh_kpis()
             self.status_label.setText("FOV 面型与 Sensofar 高度叠加完成")
             return
