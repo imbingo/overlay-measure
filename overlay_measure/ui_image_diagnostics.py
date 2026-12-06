@@ -1467,7 +1467,7 @@ class ImageDiagnosticsDialog(QDialog):
         action_row.addWidget(QLabel("曲线"))
         self.sweep_metric_combo = QComboBox()
         self.sweep_metric_combo.addItem("相对推荐帧偏移 (μm)", "shift")
-        self.sweep_metric_combo.addItem("拟合残差 (μm)", "residual")
+        self.sweep_metric_combo.addItem("拟合残差 RMS (μm)", "residual")
         self.sweep_metric_combo.addItem("过曝占比 (%)", "saturation")
         self.sweep_metric_combo.currentIndexChanged.connect(self._on_sweep_metric_changed)
         action_row.addWidget(self.sweep_metric_combo)

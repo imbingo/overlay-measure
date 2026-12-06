@@ -223,7 +223,7 @@ class RepeatabilitySweepChart(QWidget):
         if self._metric == "diameter_3sigma":
             series = [("直径 3σD (μm)", QColor("#0EA5E9"), [p.sigma3_d_um if p.valid_count >= 2 else float("nan") for p in points])]
         elif self._metric == "residual":
-            series = [("平均残差 (μm)", QColor("#8B5CF6"), [p.mean_residual_um if p.valid_count >= 1 else float("nan") for p in points])]
+            series = [("平均残差 RMS (μm)", QColor("#8B5CF6"), [p.mean_residual_um if p.valid_count >= 1 else float("nan") for p in points])]
         else:
             series = [
                 ("中心 3σX (μm)", QColor(ui_color("#2563EB", "color")), [p.sigma3_x_um if p.valid_count >= 2 else float("nan") for p in points]),
@@ -405,7 +405,7 @@ class ParameterRepeatabilityPanel(QWidget):
         self.metric_combo = QComboBox()
         self.metric_combo.addItem("中心重复性 3σX/3σY", "center_3sigma")
         self.metric_combo.addItem("直径重复性 3σD", "diameter_3sigma")
-        self.metric_combo.addItem("平均拟合残差", "residual")
+        self.metric_combo.addItem("平均拟合残差 RMS", "residual")
         self.metric_combo.currentIndexChanged.connect(self._on_metric_changed)
         ctrl_row.addWidget(self.metric_combo)
         layout.addLayout(ctrl_row)
@@ -443,7 +443,7 @@ class ParameterRepeatabilityPanel(QWidget):
         # Compact results table
         self.table = QTableWidget(0, 7)
         self.table.setHorizontalHeaderLabels(
-            ["参数值", "成功率", "3σX (μm)", "3σY (μm)", "3σD (μm)", "平均残差 (μm)", "结论"]
+            ["参数值", "成功率", "3σX (μm)", "3σY (μm)", "3σD (μm)", "平均残差 RMS (μm)", "结论"]
         )
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.table.verticalHeader().setVisible(False)

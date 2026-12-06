@@ -744,7 +744,7 @@ class ParameterComparisonDialog(QDialog):
         titles = (
             "有效点 / 卡尺数" if is_caliper else "有效点 / 候选边缘点",
             "覆盖率 (%)" if is_caliper else "保留率 (%)",
-            "参考残差 (μm)" if is_caliper else "拟合残差 (μm)",
+            "参考残差 RMS (μm)" if is_caliper else "拟合残差 RMS (μm)",
             p_label,
         )
         def values(result):
