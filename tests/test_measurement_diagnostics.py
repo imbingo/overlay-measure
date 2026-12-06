@@ -123,8 +123,8 @@ def test_one_click_from_main_large_view_and_three_tabs(main_pair):
     window, app = main_pair
     window.show()
     app.processEvents()
-    assert window.soma_diagnostics_btn.isVisible()
-    window.soma_diagnostics_btn.click()
+    assert window.soma_diagnostics_action.isVisible()
+    window.soma_diagnostics_action.trigger()
     app.processEvents()
     dialog = window._soma_diagnostics_dialog
     assert dialog.session.a is not None and dialog.session.b is not None

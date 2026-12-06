@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "2.6.7"
+  #define AppVersion "2.6.8"
 #endif
 
 #define AppName "SOMA Vision Metrology"
