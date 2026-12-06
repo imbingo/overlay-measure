@@ -184,13 +184,13 @@ def test_results_collapse_button_expands_main_image_area():
         window.results_collapse_btn.click()
         app.processEvents()
         assert window.results_dock_container.isVisible() is False
-        assert "展开" in window.results_collapse_btn.text()
+        assert window.results_collapse_btn.text() == "▴"
         assert window.upper_image_card.height() > height_before + 100
 
         window.results_collapse_btn.click()
         app.processEvents()
         assert window.results_dock_container.isVisible() is True
-        assert "收起" in window.results_collapse_btn.text()
+        assert window.results_collapse_btn.text() == "▾"
     finally:
         window.close()
         app.processEvents()

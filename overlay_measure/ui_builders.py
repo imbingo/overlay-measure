@@ -414,16 +414,18 @@ class MainWindowBuilderMixin:
 
             self.results_collapse_btn = QToolButton()
             self.results_collapse_btn.setObjectName("resultsCollapseButton")
-            self.results_collapse_btn.setText("▾ 收起下方结果与明细")
-            self.results_collapse_btn.setToolTip("折叠或展开图像下方的 KPI 指标与结果明细表，扩大主图显示区域")
+            self.results_collapse_btn.setText("▾")
+            self.results_collapse_btn.setToolTip("收起下方结果与明细，扩大主图区域")
             self.results_collapse_btn.setCheckable(True)
             self.results_collapse_btn.setChecked(False)
             self.results_collapse_btn.setFocusPolicy(Qt.NoFocus)
-            self.results_collapse_btn.setFixedHeight(22)
-            self.results_collapse_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            self.results_collapse_btn.setFixedSize(48, 14)
+            self.results_collapse_btn.setStyleSheet(
+                "QToolButton#resultsCollapseButton { padding: 0px; font-size: 11px; border-radius: 7px; }"
+            )
             self.results_collapse_btn.setCursor(Qt.PointingHandCursor)
             self.results_collapse_btn.toggled.connect(self.toggle_results_panel)
-            center_layout.addWidget(self.results_collapse_btn, stretch=0)
+            center_layout.addWidget(self.results_collapse_btn, stretch=0, alignment=Qt.AlignHCenter)
 
             self.results_dock_container = QWidget()
             results_dock_layout = QVBoxLayout(self.results_dock_container)

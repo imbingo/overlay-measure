@@ -1280,8 +1280,9 @@ class MainWindowStateMixin:
                     self.results_collapse_btn.blockSignals(True)
                     self.results_collapse_btn.setChecked(is_collapsed)
                     self.results_collapse_btn.blockSignals(False)
-                self.results_collapse_btn.setText(
-                    "▴ 展开下方结果与明细" if is_collapsed else "▾ 收起下方结果与明细"
+                self.results_collapse_btn.setText("▴" if is_collapsed else "▾")
+                self.results_collapse_btn.setToolTip(
+                    "展开下方结果与明细" if is_collapsed else "收起下方结果与明细，扩大主图区域"
                 )
             if not is_collapsed and hasattr(self, "_update_summary_typography"):
                 QTimer.singleShot(0, self._update_summary_typography)
