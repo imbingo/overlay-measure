@@ -968,7 +968,12 @@ class MainWindowStateMixin:
                 if combo_index >= 0:
                     self.batch_detail_combo.setCurrentIndex(combo_index)
                     return
+            previous_index = self._batch_detail_last_single_index
             self._batch_detail_last_single_index = index
+            if index != previous_index and not any(self.batch_run_records.values()):
+                mark_id = self._current_mark_id()
+                self._invalidate_image_dependent_results(mark_id, "upper")
+                self._invalidate_image_dependent_results(mark_id, "lower")
             self._update_batch_preview_label()
             self._sync_current_mark_images()
             self._refresh_auto_selection_combos()

@@ -101,3 +101,38 @@ def test_batch_preview_buttons_switch_current_canvas_image(tmp_path):
     assert window._batch_detail_last_single_index == 1
     window.close()
     app.processEvents()
+
+
+def test_batch_preview_switch_clears_stale_single_detections_when_no_batch_records(tmp_path):
+    from overlay_measure.models import DetectionResult
+
+    app = QApplication.instance() or QApplication([])
+    paths = []
+    for index in range(2):
+        path = tmp_path / f"frame_{index + 1}.png"
+        Image.new("L", (40, 40), 30 + index * 20).save(path)
+        paths.append(path)
+
+    window = MainWindow()
+    try:
+        window._set_combo_value(window.measurement_run_mode_combo, "Batch")
+        window.batch_images["Mark1"]["upper"] = [BatchImageRef.from_path(str(path)) for path in paths]
+        window._batch_detail_last_single_index = 1
+        window._sync_current_mark_images()
+        det = DetectionResult(
+            "Mark1", "upper", 20.0, 20.0, 20.0, 20.0, 10.0, 10.0, 0.1, 0.1, 20, 0.95, "Circle",
+            edge_points=[(20.0, 15.0), (25.0, 20.0)],
+        )
+        window.roi_detections["Mark1"] = {"roi-1": det}
+        window.detections["Mark1"] = {"upper": det}
+        window._refresh_all_widgets()
+        assert window.upper_canvas.roi_detections.get("Mark1")
+
+        # Switching to image 2 without batch_run_records must clear stale detections from image 1.
+        window.show_next_batch_preview()
+        assert Path(window.upper_canvas.image.path) == paths[1]
+        assert not window.roi_detections.get("Mark1")
+        assert not window.upper_canvas.roi_detections.get("Mark1")
+    finally:
+        window.close()
+        app.processEvents()

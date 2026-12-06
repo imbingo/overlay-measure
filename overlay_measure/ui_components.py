@@ -2522,12 +2522,13 @@ class ImageCanvas(QLabel):
             return
         best = None
         best_dist = 7.0
-        result_maps = [self.auto_detections] if self.show_auto_detections else [self.detections]
+        result_maps = [self.auto_detections] if self.show_auto_detections else [self.roi_detections or self.detections]
         for result_map in result_maps:
             for mark_id, layer_map in result_map.items():
                 if not self.show_auto_detections and mark_id != self.active_mark_id:
                     continue
-                for layer, det in layer_map.items():
+                for key, det in layer_map.items():
+                    layer = getattr(det, "layer", key)
                     if self.fixed_layer and layer != self.fixed_layer:
                         continue
                     if not self.show_auto_detections and not self.fixed_layer and layer != self.active_layer:
