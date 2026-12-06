@@ -744,7 +744,15 @@ class ProfileGradientChartWidget(QWidget):
             painter.drawText(rect, Qt.AlignCenter, "在左侧选择“画剖面线”并拖过边缘")
             return
 
-        vmin, vmax = float(np.min(self._values)), float(np.max(self._values))
+        finite_values = self._values[np.isfinite(self._values)]
+        if finite_values.size == 0:
+            painter.setPen(QPen(border, 1))
+            painter.drawRect(rect)
+            painter.setPen(muted)
+            painter.drawText(rect, Qt.AlignCenter, "剖面采样无有效数据")
+            return
+
+        vmin, vmax = float(np.min(finite_values)), float(np.max(finite_values))
         pad = max(1.0, (vmax - vmin) * 0.08)
         lo, hi = vmin - pad, vmax + pad
         span = max(1e-9, hi - lo)
@@ -762,15 +770,22 @@ class ProfileGradientChartWidget(QWidget):
             painter.drawText(QRectF(2.0, y - 8.0, rect.left() - 8.0, 16.0), Qt.AlignRight | Qt.AlignVCenter, _fmt_num(lo + frac * span))
 
         if self._show_gradient and self._grads.size == self._values.size:
-            g_max = float(np.max(self._grads))
+            finite_grads = self._grads[np.isfinite(self._grads)]
+            g_max = float(np.max(finite_grads)) if finite_grads.size else 0.0
             if g_max > 1e-12:
                 g_top = g_max * 1.12
                 g_path = QPainterPath()
+                g_started = False
                 for idx in range(self._grads.size):
+                    gv = float(self._grads[idx])
+                    if not np.isfinite(gv):
+                        g_started = False
+                        continue
                     x = rect.left() + rect.width() * float(self._distances[idx]) / x_max
-                    y = rect.bottom() - rect.height() * float(self._grads[idx]) / g_top
-                    if idx == 0:
+                    y = rect.bottom() - rect.height() * gv / g_top
+                    if not g_started:
                         g_path.moveTo(x, y)
+                        g_started = True
                     else:
                         g_path.lineTo(x, y)
                 g_pen = QPen(QColor("#F97316"), 1.5)
@@ -780,11 +795,17 @@ class ProfileGradientChartWidget(QWidget):
                 painter.drawPath(g_path)
 
         path = QPainterPath()
+        v_started = False
         for idx in range(self._values.size):
+            vv = float(self._values[idx])
+            if not np.isfinite(vv):
+                v_started = False
+                continue
             x = rect.left() + rect.width() * float(self._distances[idx]) / x_max
-            y = rect.bottom() - rect.height() * (float(self._values[idx]) - lo) / span
-            if idx == 0:
+            y = rect.bottom() - rect.height() * (vv - lo) / span
+            if not v_started:
                 path.moveTo(x, y)
+                v_started = True
             else:
                 path.lineTo(x, y)
         v_pen = QPen(QColor(ui_color("#2563EB", "color")), 2.0)
@@ -793,7 +814,7 @@ class ProfileGradientChartWidget(QWidget):
         painter.setBrush(Qt.NoBrush)
         painter.drawPath(path)
 
-        if 0 <= self._hover_idx < self._values.size:
+        if 0 <= self._hover_idx < self._values.size and np.isfinite(self._values[self._hover_idx]):
             hx = rect.left() + rect.width() * float(self._distances[self._hover_idx]) / x_max
             hy = rect.bottom() - rect.height() * (float(self._values[self._hover_idx]) - lo) / span
             painter.setPen(QPen(muted, 1.0, Qt.DashLine))
@@ -1731,8 +1752,12 @@ class ImageDiagnosticsDialog(QDialog):
         if result is None:
             return
         self.profile_stat_labels["length"].setText(f"{result.length_um:.2f} μm")
-        self.profile_stat_labels["pv"].setText(f"{result.pv:.1f} DN")
-        self.profile_stat_labels["max_grad"].setText(f"{result.max_gradient:.1f} DN/μm")
+        if result.valid:
+            self.profile_stat_labels["pv"].setText(f"{result.pv:.1f} DN")
+            self.profile_stat_labels["max_grad"].setText(f"{result.max_gradient:.1f} DN/μm")
+        else:
+            self.profile_stat_labels["pv"].setText("—")
+            self.profile_stat_labels["max_grad"].setText("—")
 
     def _refresh_preview_and_charts(self, *, reset_view: bool = False):
         if self._source is None:
@@ -1977,8 +2002,11 @@ class ImageDiagnosticsDialog(QDialog):
         summary = evaluate_exposure_sweep(self._sweep_frames, roi, params, config)
         self._sweep_summary = summary
 
-        label_to_frame = {f.label: f for f in self._sweep_frames}
-        ordered = [label_to_frame[pt.label] for pt in summary.points if pt.label in label_to_frame]
+        ordered = [
+            self._sweep_frames[pt.source_index]
+            for pt in summary.points
+            if 0 <= pt.source_index < len(self._sweep_frames)
+        ]
         if len(ordered) == len(summary.points):
             self._sweep_frames = ordered
 

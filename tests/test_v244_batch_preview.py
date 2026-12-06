@@ -15,9 +15,10 @@ from overlay_measure.models import Roi
 
 def test_batch_roi_selection_preserves_view_but_changing_image_resets_it(tmp_path, monkeypatch):
     app = QApplication.instance() or QApplication([])
-    paths = [tmp_path / f"image_{i}.png" for i in range(2)]
-    for i, path in enumerate(paths):
-        Image.new("L", (240, 240), 20 + i).save(path)
+    paths = [tmp_path / f"image_{i}.png" for i in range(3)]
+    Image.new("L", (240, 240), 20).save(paths[0])
+    Image.new("L", (240, 240), 21).save(paths[1])
+    Image.new("L", (320, 200), 22).save(paths[2])
     loads = []
     original_load = BatchImageRef.load
 
@@ -49,10 +50,19 @@ def test_batch_roi_selection_preserves_view_but_changing_image_resets_it(tmp_pat
         assert (window.upper_canvas.pan_x, window.upper_canvas.pan_y) == (73.0, -41.0)
         assert loads == []
 
+        # Switching to another image of the same dimensions preserves zoom and pan.
         window.show_next_batch_preview()
         assert Path(window.upper_canvas.image.path) == paths[1]
+        assert window.upper_canvas.user_zoom == 4.0
+        assert (window.upper_canvas.pan_x, window.upper_canvas.pan_y) == (73.0, -41.0)
+
+        # Switching to an image of different dimensions resets zoom and pan.
+        window.show_next_batch_preview()
+        assert Path(window.upper_canvas.image.path) == paths[2]
         assert window.upper_canvas.user_zoom == 1.0
         assert (window.upper_canvas.pan_x, window.upper_canvas.pan_y) == (0.0, 0.0)
+
+        window.show_previous_batch_preview()
         window.show_previous_batch_preview()
         assert Path(window.upper_canvas.image.path) == paths[0]
 

@@ -641,7 +641,7 @@ class ZStackCurveWidget(QWidget):
             y_min -= pad
             y_max += pad
 
-            self._draw_axes(painter, plot_rect, x_min, x_max, y_min, y_max, "Z (μm)", "中心漂移 (μm)", grid_c, text_c, muted_c)
+            self._draw_axes(painter, plot_rect, x_min, x_max, y_min, y_max, "Z (μm)", "中心漂移 (μm，Y向上为正)", grid_c, text_c, muted_c)
 
             def to_px(xv: float, yv: float) -> QPointF:
                 px = plot_rect.left() + (xv - x_min) / (x_max - x_min) * plot_rect.width()
@@ -1550,8 +1550,9 @@ class ZStackWorkbenchDialog(QDialog):
         px_x = float(self.px_x_spin.value())
         px_y = float(self.px_y_spin.value())
         x_um = x_px * px_x
-        y_um = y_px * px_y
         if self._height_result is not None and self.mode_tabs.currentIndex() == 0:
+            img_h = int(self._height_result.optical_image.shape[0])
+            y_um = (float(img_h) - float(y_px)) * px_y
             dn, z_um, dz_um = sample_topography_at_pixel(self._height_result, x_px, y_px)
             self.hover_label.setText(
                 f"X: {x_um:.2f} μm · Y: {y_um:.2f} μm · 灰度: {dn:.1f} DN · 高度 Z: {z_um:.3f} μm · 残差 ΔZ: {dz_um:+.3f} μm"
@@ -1559,6 +1560,8 @@ class ZStackWorkbenchDialog(QDialog):
             return
         img = self._mip_image if self._showing_mip else self._current_layer_image
         if img is not None:
+            img_h = int(img.shape[0])
+            y_um = (float(img_h) - float(y_px)) * px_y
             ix = int(np.clip(round(x_px), 0, img.shape[1] - 1))
             iy = int(np.clip(round(y_px), 0, img.shape[0] - 1))
             dn = float(img[iy, ix])

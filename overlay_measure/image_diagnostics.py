@@ -106,6 +106,7 @@ class LineProfileResult:
     max_gradient: float
     peak_distance_um: float
     peak_index: int
+    valid: bool = True
 
 
 @dataclass(frozen=True)
@@ -332,11 +333,15 @@ def _bilinear_sample_2d(gray: np.ndarray, xs: np.ndarray, ys: np.ndarray) -> np.
     y1 = np.minimum(y0 + 1, h - 1)
     fx = cx - x0
     fy = cy - y0
+    w00 = (1.0 - fx) * (1.0 - fy)
+    w01 = fx * (1.0 - fy)
+    w10 = (1.0 - fx) * fy
+    w11 = fx * fy
     return (
-        (1.0 - fx) * (1.0 - fy) * gray[y0, x0]
-        + fx * (1.0 - fy) * gray[y0, x1]
-        + (1.0 - fx) * fy * gray[y1, x0]
-        + fx * fy * gray[y1, x1]
+        np.where(w00 > 0.0, w00 * gray[y0, x0], 0.0)
+        + np.where(w01 > 0.0, w01 * gray[y0, x1], 0.0)
+        + np.where(w10 > 0.0, w10 * gray[y1, x0], 0.0)
+        + np.where(w11 > 0.0, w11 * gray[y1, x1], 0.0)
     )
 
 
@@ -374,7 +379,12 @@ def compute_line_profile(
         offsets = np.arange(width, dtype=np.float64) - 0.5 * float(width - 1)
         grid_x = xs[:, None] + nx * offsets[None, :]
         grid_y = ys[:, None] + ny * offsets[None, :]
-        values = np.mean(_bilinear_sample_2d(gray, grid_x, grid_y), axis=1)
+        sampled = _bilinear_sample_2d(gray, grid_x, grid_y)
+        finite_counts = np.sum(np.isfinite(sampled), axis=1)
+        values = np.full(samples, np.nan, dtype=np.float64)
+        valid_rows = finite_counts > 0
+        if np.any(valid_rows):
+            values[valid_rows] = np.nanmean(sampled[valid_rows], axis=1)
 
     length_um = float(np.hypot(dx * float(pixel_size_x_um), dy * float(pixel_size_y_um)))
     distances_um = np.linspace(0.0, length_um, samples, dtype=np.float64)
@@ -384,7 +394,37 @@ def compute_line_profile(
     else:
         grads = np.zeros_like(values)
 
-    peak_index = int(np.argmax(grads)) if grads.size else 0
+    finite_values = values[np.isfinite(values)]
+    if finite_values.size == 0:
+        return LineProfileResult(
+            start_px=(x1, y1),
+            end_px=(x2, y2),
+            line_width_px=width,
+            length_px=length_px,
+            length_um=length_um,
+            distances_um=distances_um,
+            values=values,
+            abs_gradient_dn_per_um=grads,
+            minimum=float("nan"),
+            maximum=float("nan"),
+            mean=float("nan"),
+            pv=float("nan"),
+            max_gradient=float("nan"),
+            peak_distance_um=float("nan"),
+            peak_index=-1,
+            valid=False,
+        )
+
+    finite_grad_mask = np.isfinite(grads)
+    if np.any(finite_grad_mask):
+        peak_index = int(np.nanargmax(grads))
+        max_gradient = float(np.nanmax(grads))
+        peak_distance_um = float(distances_um[peak_index])
+    else:
+        peak_index = -1
+        max_gradient = 0.0
+        peak_distance_um = 0.0
+
     return LineProfileResult(
         start_px=(x1, y1),
         end_px=(x2, y2),
@@ -394,13 +434,14 @@ def compute_line_profile(
         distances_um=distances_um,
         values=values,
         abs_gradient_dn_per_um=grads,
-        minimum=float(np.min(values)),
-        maximum=float(np.max(values)),
-        mean=float(np.mean(values)),
-        pv=float(np.ptp(values)),
-        max_gradient=float(grads[peak_index]) if grads.size else 0.0,
-        peak_distance_um=float(distances_um[peak_index]) if distances_um.size else 0.0,
+        minimum=float(np.min(finite_values)),
+        maximum=float(np.max(finite_values)),
+        mean=float(np.mean(finite_values)),
+        pv=float(np.ptp(finite_values)),
+        max_gradient=max_gradient,
+        peak_distance_um=peak_distance_um,
         peak_index=peak_index,
+        valid=True,
     )
 
 

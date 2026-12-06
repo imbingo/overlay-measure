@@ -348,3 +348,72 @@ def test_dialog_exposure_sweep_tab_import_and_frame_scrubbing(tmp_path):
         dialog.close()
     finally:
         window.close()
+
+
+def test_exposure_sweep_duplicate_filenames_preserve_distinct_frames(tmp_path):
+    from overlay_measure.exposure_sweep import load_exposure_frames_from_paths
+    from PIL import Image
+
+    dir_a = tmp_path / "run-a"
+    dir_b = tmp_path / "run-b"
+    dir_a.mkdir()
+    dir_b.mkdir()
+    path_a = dir_a / "frame.tif"
+    path_b = dir_b / "frame.tif"
+    # Intentionally pass brighter frame first so sorting must reorder them.
+    Image.fromarray(np.full((64, 64), 210, dtype=np.uint8)).save(path_a)
+    Image.fromarray(np.full((64, 64), 60, dtype=np.uint8)).save(path_b)
+
+    frames = load_exposure_frames_from_paths([str(path_a), str(path_b)])
+    assert [f.label for f in frames] == ["frame.tif", "frame.tif"]
+
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    try:
+        window.start_image_diagnostics()
+        dialog = window._image_diagnostics_dialog
+        assert dialog is not None
+        dialog.load_exposure_frames(frames)
+        app.processEvents()
+        assert len(dialog._sweep_frames) == 2
+        assert dialog._sweep_frames[0].source_path != dialog._sweep_frames[1].source_path
+        assert Path(dialog._sweep_frames[0].source_path) == path_b
+        assert Path(dialog._sweep_frames[1].source_path) == path_a
+
+        # Re-evaluating must still produce two distinct P99 values (not merged into one frame).
+        dialog._run_exposure_sweep()
+        app.processEvents()
+        p99s = [pt.roi_p99 for pt in dialog._sweep_summary.points]
+        assert len(p99s) == 2
+        assert p99s[0] == pytest.approx(60.0, abs=1.0)
+        assert p99s[1] == pytest.approx(210.0, abs=1.0)
+        dialog.close()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_line_profile_ignores_nan_for_statistics_and_handles_all_nan():
+    gray = np.tile(np.linspace(10.0, 100.0, 10, dtype=np.float32), (10, 1))
+    gray[:, 4] = np.nan
+    img = ImageData("nan_line.npy", gray, "nan_line.npy", "float32", 10.0, 100.0)
+
+    res = compute_line_profile(img, (0.0, 5.0), (9.0, 5.0), pixel_size_x_um=1.0, pixel_size_y_um=1.0, line_width_px=1)
+    assert res is not None
+    assert res.valid is True
+    assert np.isnan(res.values[4])
+    expected_vals = np.array([10.0, 20.0, 30.0, 40.0, 60.0, 70.0, 80.0, 90.0, 100.0])
+    assert res.minimum == pytest.approx(float(np.min(expected_vals)))
+    assert res.maximum == pytest.approx(float(np.max(expected_vals)))
+    assert res.mean == pytest.approx(float(np.mean(expected_vals)))
+    assert res.pv == pytest.approx(float(np.ptp(expected_vals)))
+    assert np.isfinite(res.max_gradient)
+    assert res.max_gradient == pytest.approx(10.0, abs=1e-4)
+
+    # All-NaN profile must not raise and must report invalid state cleanly.
+    all_nan = ImageData("all_nan.npy", np.full((10, 10), np.nan, dtype=np.float32), "all_nan.npy", "float32", 0.0, 0.0)
+    res_invalid = compute_line_profile(all_nan, (0.0, 5.0), (9.0, 5.0))
+    assert res_invalid is not None
+    assert res_invalid.valid is False
+    assert np.isnan(res_invalid.mean)
+    assert np.isnan(res_invalid.max_gradient)

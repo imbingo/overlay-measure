@@ -230,11 +230,21 @@ class MainWindowStateMixin:
             layout.setSpacing((9, 9, 5, 5, 5, 4)[level])
             # The mode combo already reads "单图模式/双图模式", so its caption is the first thing to drop.
             self.image_mode_label.setVisible(level < 3)
-            # These three stay reachable from the "更多" menu whenever that menu is shown.
+            # Keep toolbar buttons and "更多" menu actions complementary so none are
+            # duplicated at wide widths or unreachable at narrow widths.
             in_menu = not self.more_actions_btn.isHidden()
-            self.display_enhance_check.setVisible(level < 4 or not in_menu)
-            self.reset_view_btn.setVisible(level < 5 or not in_menu)
-            self.reset_measurement_btn.setVisible(level < 5 or not in_menu)
+            show_enhance_btn = level < 4 or not in_menu
+            show_fit_btn = level < 5 or not in_menu
+            show_reset_btn = level < 5 or not in_menu
+            self.display_enhance_check.setVisible(show_enhance_btn)
+            self.reset_view_btn.setVisible(show_fit_btn)
+            self.reset_measurement_btn.setVisible(show_reset_btn)
+            if hasattr(self, "display_enhance_action"):
+                self.display_enhance_action.setVisible(in_menu and not show_enhance_btn)
+            if hasattr(self, "fit_view_action"):
+                self.fit_view_action.setVisible(in_menu and not show_fit_btn)
+            if hasattr(self, "reset_measurement_action"):
+                self.reset_measurement_action.setVisible(in_menu and not show_reset_btn)
 
         def _update_roi_edit_lock(self):
             allowed = self.operation_mode == "Engineering" and not self._calculation_running
