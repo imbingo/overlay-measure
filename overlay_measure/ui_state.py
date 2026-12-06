@@ -1271,6 +1271,21 @@ class MainWindowStateMixin:
                     self._syncing_parameter_controls = False
             self._refresh_all_widgets()
 
+        def toggle_results_panel(self, collapsed: bool) -> None:
+            is_collapsed = bool(collapsed)
+            if hasattr(self, "results_dock_container"):
+                self.results_dock_container.setVisible(not is_collapsed)
+            if hasattr(self, "results_collapse_btn"):
+                if self.results_collapse_btn.isChecked() != is_collapsed:
+                    self.results_collapse_btn.blockSignals(True)
+                    self.results_collapse_btn.setChecked(is_collapsed)
+                    self.results_collapse_btn.blockSignals(False)
+                self.results_collapse_btn.setText(
+                    "▴ 展开下方结果与明细" if is_collapsed else "▾ 收起下方结果与明细"
+                )
+            if not is_collapsed and hasattr(self, "_update_summary_typography"):
+                QTimer.singleShot(0, self._update_summary_typography)
+
         def _has_cmm_point_cloud(self) -> bool:
             return (
                 getattr(self.upper_image, "point_cloud", None) is not None

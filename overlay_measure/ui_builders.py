@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QStyle,
     QSpinBox,
     QSplitter,
@@ -411,7 +412,26 @@ class MainWindowBuilderMixin:
             image_row.addWidget(self.lower_image_card, stretch=1)
             center_layout.addLayout(image_row, stretch=4)
 
-            center_layout.addWidget(self._build_summary_panel(), stretch=0)
+            self.results_collapse_btn = QToolButton()
+            self.results_collapse_btn.setObjectName("resultsCollapseButton")
+            self.results_collapse_btn.setText("▾ 收起下方结果与明细")
+            self.results_collapse_btn.setToolTip("折叠或展开图像下方的 KPI 指标与结果明细表，扩大主图显示区域")
+            self.results_collapse_btn.setCheckable(True)
+            self.results_collapse_btn.setChecked(False)
+            self.results_collapse_btn.setFocusPolicy(Qt.NoFocus)
+            self.results_collapse_btn.setFixedHeight(22)
+            self.results_collapse_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            self.results_collapse_btn.setCursor(Qt.PointingHandCursor)
+            self.results_collapse_btn.toggled.connect(self.toggle_results_panel)
+            center_layout.addWidget(self.results_collapse_btn, stretch=0)
+
+            self.results_dock_container = QWidget()
+            results_dock_layout = QVBoxLayout(self.results_dock_container)
+            results_dock_layout.setContentsMargins(0, 0, 0, 0)
+            results_dock_layout.setSpacing(10)
+
+            self.summary_panel_widget = self._build_summary_panel()
+            results_dock_layout.addWidget(self.summary_panel_widget, stretch=0)
 
             result_card = QFrame()
             result_card.setObjectName("tableCard")
@@ -477,7 +497,8 @@ class MainWindowBuilderMixin:
             self.result_tabs.addTab(repeat_tab, "重复性分析")
             self.result_tabs.setMinimumHeight(255)
             result_layout.addWidget(self.result_tabs, stretch=1)
-            center_layout.addWidget(result_card, stretch=4)
+            results_dock_layout.addWidget(result_card, stretch=1)
+            center_layout.addWidget(self.results_dock_container, stretch=4)
             main_splitter.addWidget(center)
 
             self.side_tabs = QTabWidget()

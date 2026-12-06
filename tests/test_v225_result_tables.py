@@ -169,3 +169,28 @@ def test_geometry_batch_delete_cascades_by_stable_id(monkeypatch):
     assert not window.geometry_program.coordinate_labels
     window.close()
     app.processEvents()
+
+
+def test_results_collapse_button_expands_main_image_area():
+    app = _app()
+    window = MainWindow()
+    try:
+        window.resize(1280, 820)
+        window.show()
+        app.processEvents()
+        assert window.results_dock_container.isVisible() is True
+        height_before = window.upper_image_card.height()
+
+        window.results_collapse_btn.click()
+        app.processEvents()
+        assert window.results_dock_container.isVisible() is False
+        assert "展开" in window.results_collapse_btn.text()
+        assert window.upper_image_card.height() > height_before + 100
+
+        window.results_collapse_btn.click()
+        app.processEvents()
+        assert window.results_dock_container.isVisible() is True
+        assert "收起" in window.results_collapse_btn.text()
+    finally:
+        window.close()
+        app.processEvents()
