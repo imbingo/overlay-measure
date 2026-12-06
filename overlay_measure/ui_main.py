@@ -215,6 +215,9 @@ class MainWindow(
         self._refresh_all_widgets()
         self._apply_operation_mode()
         theme_manager().register(self)
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
         if QApplication.platformName().lower() != "offscreen":
             QTimer.singleShot(0, self._offer_recovery)
 
@@ -415,6 +418,15 @@ class MainWindow(
         self._update_summary_typography()
         self._update_toolbar_density()
 
+    def eventFilter(self, obj, event):
+        from PySide6.QtCore import QEvent
+
+        if event.type() == QEvent.KeyPress and self.isVisible() and self.isActiveWindow():
+            if self._handle_main_keypress(event):
+                event.accept()
+                return True
+        return super().eventFilter(obj, event)
+
     def keyPressEvent(self, event):
         if self._handle_main_keypress(event):
             event.accept()
@@ -452,6 +464,9 @@ class MainWindow(
                     )
                     return
         theme_manager().unregister(self)
+        app = QApplication.instance()
+        if app is not None:
+            app.removeEventFilter(self)
         super().closeEvent(event)
 
 

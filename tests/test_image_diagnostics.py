@@ -417,3 +417,65 @@ def test_line_profile_ignores_nan_for_statistics_and_handles_all_nan():
     assert res_invalid.valid is False
     assert np.isnan(res_invalid.mean)
     assert np.isnan(res_invalid.max_gradient)
+
+
+def test_diagnostics_frame_nav_and_arrow_keys_work_in_histogram_and_profile_tabs(tmp_path):
+    import cv2
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtWidgets import QApplication
+    from overlay_measure.batch_image_store import BatchImageRef
+    from overlay_measure.ui_main import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    paths = []
+    for idx, val in enumerate((40, 120, 200), start=1):
+        p = tmp_path / f"img_{idx}.png"
+        cv2.imwrite(str(p), np.full((64, 64), val, dtype=np.uint8))
+        paths.append(p)
+
+    window = MainWindow()
+    try:
+        window._set_combo_value(window.measurement_run_mode_combo, "Batch")
+        window.batch_images["Mark1"]["upper"] = [BatchImageRef.from_path(str(p)) for p in paths]
+        window._batch_detail_last_single_index = 1
+        window._sync_current_mark_images()
+        window._refresh_all_widgets()
+
+        window.start_image_diagnostics()
+        dialog = window._image_diagnostics_dialog
+        assert dialog is not None
+        assert not dialog.frame_nav_widget.isHidden()
+        assert dialog.frame_index_label.text() == "1/3"
+
+        # Tab 0 (Histogram): click next button -> switches to image 2
+        dialog.set_active_tab(0)
+        dialog.frame_next_btn.click()
+        app.processEvents()
+        assert dialog.frame_index_label.text() == "2/3"
+        assert dialog._last_hist is not None
+        assert dialog._last_hist.mean == pytest.approx(120.0, abs=1.0)
+
+        # Tab 1 (Profile): Down arrow -> switches to image 3 and preserves custom profile line
+        dialog.set_active_tab(1)
+        dialog._line_start = (10.0, 20.0)
+        dialog._line_end = (50.0, 20.0)
+        ev_down = QKeyEvent(QKeyEvent.KeyPress, Qt.Key_Down, Qt.NoModifier)
+        dialog.keyPressEvent(ev_down)
+        app.processEvents()
+        assert dialog.frame_index_label.text() == "3/3"
+        assert dialog._line_start == (10.0, 20.0)
+        assert dialog._last_profile is not None
+        assert dialog._last_profile.mean == pytest.approx(200.0, abs=1.0)
+
+        # Up / Left arrow -> back to image 2 and image 1
+        dialog.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, Qt.Key_Up, Qt.NoModifier))
+        app.processEvents()
+        assert dialog.frame_index_label.text() == "2/3"
+        dialog.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, Qt.Key_Left, Qt.NoModifier))
+        app.processEvents()
+        assert dialog.frame_index_label.text() == "1/3"
+        dialog.close()
+    finally:
+        window.close()
+        app.processEvents()

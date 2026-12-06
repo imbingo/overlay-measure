@@ -364,3 +364,37 @@ def test_zstack_workbench_hover_uses_y_up_physical_coordinate() -> None:
     finally:
         win.close()
         app.processEvents()
+
+
+def test_zstack_workbench_supports_left_right_up_down_arrow_keys(tmp_path: Path) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QKeyEvent
+
+    for idx in range(4):
+        cv2.imwrite(str(tmp_path / f"z_{idx + 1:02d}.png"), np.full((32, 32), 40 + idx * 30, dtype=np.uint8))
+
+    app = QApplication.instance() or QApplication([])
+    win = MainWindow()
+    try:
+        win.start_zstack_workbench()
+        dlg = win._zstack_dialog
+        assert dlg is not None
+        dlg.load_folder(tmp_path)
+        if dlg._worker is not None:
+            dlg._worker.wait(5000)
+        app.processEvents()
+        assert dlg.layer_spin.isEnabled()
+        assert dlg.layer_spin.value() == 1
+
+        dlg.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, Qt.Key_Right, Qt.NoModifier))
+        assert dlg.layer_spin.value() == 2
+        dlg.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, Qt.Key_Down, Qt.NoModifier))
+        assert dlg.layer_spin.value() == 3
+        dlg.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, Qt.Key_Up, Qt.NoModifier))
+        assert dlg.layer_spin.value() == 2
+        dlg.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, Qt.Key_Left, Qt.NoModifier))
+        assert dlg.layer_spin.value() == 1
+        dlg.close()
+    finally:
+        win.close()
+        app.processEvents()

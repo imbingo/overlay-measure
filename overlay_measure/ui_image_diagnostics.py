@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
 import numpy as np
-from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -1128,6 +1128,30 @@ class ImageDiagnosticsDialog(QDialog):
 
         header_layout.addStretch(1)
 
+        self.frame_nav_widget = QWidget()
+        frame_nav_layout = QHBoxLayout(self.frame_nav_widget)
+        frame_nav_layout.setContentsMargins(0, 0, 0, 0)
+        frame_nav_layout.setSpacing(4)
+        self.frame_prev_btn = QPushButton("‹")
+        self.frame_prev_btn.setFixedWidth(28)
+        self.frame_prev_btn.setFocusPolicy(Qt.NoFocus)
+        self.frame_prev_btn.setToolTip("切换到上一张图（支持 ← / ↑ 键）")
+        self.frame_prev_btn.clicked.connect(lambda: self._step_frame(-1))
+        self.frame_index_label = QLabel("1/1")
+        self.frame_index_label.setAlignment(Qt.AlignCenter)
+        self.frame_index_label.setMinimumWidth(48)
+        self.frame_index_label.setStyleSheet("color: #475569; font-size: 12px;")
+        self.frame_next_btn = QPushButton("›")
+        self.frame_next_btn.setFixedWidth(28)
+        self.frame_next_btn.setFocusPolicy(Qt.NoFocus)
+        self.frame_next_btn.setToolTip("切换到下一张图（支持 → / ↓ 键）")
+        self.frame_next_btn.clicked.connect(lambda: self._step_frame(1))
+        frame_nav_layout.addWidget(self.frame_prev_btn)
+        frame_nav_layout.addWidget(self.frame_index_label)
+        frame_nav_layout.addWidget(self.frame_next_btn)
+        self.frame_nav_widget.hide()
+        header_layout.addWidget(self.frame_nav_widget)
+
         self.layer_combo = QComboBox()
         self.layer_combo.currentIndexChanged.connect(self._on_layer_changed)
         self.layer_combo.hide()
@@ -1244,6 +1268,9 @@ class ImageDiagnosticsDialog(QDialog):
         close_btn.clicked.connect(self.close)
         footer.addWidget(close_btn)
         root.addLayout(footer)
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
 
     def _build_histogram_page(self) -> QWidget:
         scroll = QScrollArea()
@@ -1527,7 +1554,7 @@ class ImageDiagnosticsDialog(QDialog):
             self.sweep_use_batch_btn.setText("使用主页面批量图")
             self.sweep_use_batch_btn.setToolTip("请先在 SOMA 主页面「批量测量」导入多张图像，即可在此一键复用")
 
-    def sync_from_main(self, preferred_layer: Optional[str] = None):
+    def sync_from_main(self, preferred_layer: Optional[str] = None, *, preserve_view: bool = False):
         self._refresh_batch_sweep_button()
         sources = list(self._source_provider() or [])
         self._sources = sources
@@ -1553,7 +1580,7 @@ class ImageDiagnosticsDialog(QDialog):
         self.layer_combo.blockSignals(False)
 
         if sources:
-            self.load_source(sources[target_index])
+            self.load_source(sources[target_index], preserve_view=preserve_view)
             self.status_label.setText(f"已同步：{sources[target_index].image.display_name}")
         else:
             self._source = None
@@ -1562,10 +1589,18 @@ class ImageDiagnosticsDialog(QDialog):
             self.hist_chart.set_histogram(None)
             self.profile_chart.set_profile_result(None)
             self.status_label.setText("当前未导入图像，可在“曝光扫描”导入多张不同亮度图片，或先在主界面导入图像。")
+        self._refresh_frame_nav()
 
-    def load_source(self, source: DiagnosticSource):
+    def load_source(self, source: DiagnosticSource, *, preserve_view: bool = False):
+        keep_view = (
+            preserve_view
+            and self._source is not None
+            and self._source.image.gray.shape == source.image.gray.shape
+        )
+        prev_roi_key = self._active_roi_key if keep_view else None
+        prev_custom_roi = self._custom_roi if keep_view else None
         self._source = source
-        self._custom_roi = None
+        self._custom_roi = prev_custom_roi
         h, w = source.image.gray.shape[:2]
         dtype_str = source.image.source_dtype or str(np.asarray(source.image.gray).dtype)
         self.image_meta_label.setText(f"{source.image.display_name} · {w}×{h} · {dtype_str}")
@@ -1574,7 +1609,8 @@ class ImageDiagnosticsDialog(QDialog):
         self.roi_combo.clear()
         for choice in source.rois:
             self.roi_combo.addItem(choice.label, choice.key)
-        idx = self.roi_combo.findData(source.selected_roi_key)
+        desired_key = prev_roi_key if (prev_roi_key and self.roi_combo.findData(prev_roi_key) >= 0) else source.selected_roi_key
+        idx = self.roi_combo.findData(desired_key)
         self.roi_combo.setCurrentIndex(max(0, idx))
         self._active_roi_key = str(self.roi_combo.currentData() or "full")
         self.roi_combo.blockSignals(False)
@@ -1591,10 +1627,12 @@ class ImageDiagnosticsDialog(QDialog):
         else:
             self._bc_min, self._bc_max = lo, max(lo + 1.0, hi)
 
-        self._line_start, self._line_end = default_profile_segment((h, w), self._active_roi())
+        if not keep_view or self._line_start is None or self._line_end is None:
+            self._line_start, self._line_end = default_profile_segment((h, w), self._active_roi())
         self._recompute_histogram()
         self._recompute_profile()
-        self._refresh_preview_and_charts(reset_view=True)
+        self._refresh_preview_and_charts(reset_view=not keep_view)
+        self._refresh_frame_nav()
 
     def set_tool(self, tool: str):
         self._tool = tool
@@ -2109,6 +2147,7 @@ class ImageDiagnosticsDialog(QDialog):
         self._recompute_histogram()
         self._recompute_profile()
         self._refresh_preview_and_charts(reset_view=not keep_view)
+        self._refresh_frame_nav()
 
     def _on_sweep_metric_changed(self, _index: int):
         self.sweep_chart.set_metric(str(self.sweep_metric_combo.currentData() or "shift"))
@@ -2163,22 +2202,95 @@ class ImageDiagnosticsDialog(QDialog):
         out.write_text(content, encoding="utf-8-sig")
         self.status_label.setText(f"已导出 CSV：{out.name}")
 
-    def keyPressEvent(self, event):
-        if (
-            event.key() in (Qt.Key_Left, Qt.Key_Right)
-            and self._active_tab == 2
-            and self._sweep_summary is not None
-            and self._sweep_summary.points
-        ):
-            from PySide6.QtWidgets import QAbstractSpinBox, QLineEdit, QSlider
+    def _main_batch_nav_state(self) -> Tuple[int, int]:
+        """Return (current_1based, total) from MainWindow batch preview when available."""
+        parent = self.parent()
+        if parent is None or not hasattr(parent, "_batch_preview_image_counts"):
+            return 0, 0
+        if hasattr(parent, "_is_batch_mode") and not parent._is_batch_mode():
+            return 0, 0
+        _, _, total = parent._batch_preview_image_counts()
+        if total <= 1:
+            return 0, 0
+        cur = max(1, min(total, int(getattr(parent, "_batch_detail_last_single_index", 1) or 1)))
+        return cur, total
 
-            fw = QApplication.focusWidget()
-            if not isinstance(fw, (QLineEdit, QAbstractSpinBox, QSlider)):
-                n = len(self._sweep_summary.points)
-                cur = self._sweep_selected_idx if 0 <= self._sweep_selected_idx < n else 0
-                nxt = max(0, min(n - 1, cur + (-1 if event.key() == Qt.Key_Left else 1)))
-                if nxt != cur:
-                    self._select_sweep_frame(nxt)
+    def _frame_nav_state(self) -> Tuple[str, int, int]:
+        """Return (mode, current_1based, total) for the unified frame switcher."""
+        if len(self._sweep_frames) >= 2:
+            n = len(self._sweep_frames)
+            cur = self._sweep_selected_idx if 0 <= self._sweep_selected_idx < n else 0
+            return "sweep", cur + 1, n
+        batch_cur, batch_total = self._main_batch_nav_state()
+        if batch_total >= 2:
+            return "batch", batch_cur, batch_total
+        if len(self._sources) >= 2:
+            cur = max(0, self.layer_combo.currentIndex())
+            return "layer", cur + 1, len(self._sources)
+        return "none", 0, 0
+
+    def _refresh_frame_nav(self) -> None:
+        if not hasattr(self, "frame_nav_widget"):
+            return
+        mode, cur, total = self._frame_nav_state()
+        visible = mode != "none" and total >= 2
+        self.frame_nav_widget.setVisible(visible)
+        if not visible:
+            return
+        self.frame_index_label.setText(f"{cur}/{total}")
+        self.frame_prev_btn.setEnabled(cur > 1)
+        self.frame_next_btn.setEnabled(cur < total)
+
+    def _step_frame(self, delta: int) -> bool:
+        mode, cur, total = self._frame_nav_state()
+        if mode == "none" or total < 2:
+            return False
+        nxt = max(1, min(total, cur + delta))
+        if nxt == cur:
+            return True
+        if mode == "sweep":
+            self._select_sweep_frame(nxt - 1)
+            return True
+        if mode == "batch":
+            parent = self.parent()
+            if parent is not None and hasattr(parent, "_set_batch_preview_index"):
+                parent._set_batch_preview_index(nxt)
+                self.sync_from_main(preserve_view=True)
+                return True
+        if mode == "layer":
+            self.layer_combo.setCurrentIndex(nxt - 1)
+            return True
+        return False
+
+    def _handle_nav_key(self, event) -> bool:
+        key = event.key()
+        if key not in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down):
+            return False
+        from PySide6.QtWidgets import QAbstractSpinBox, QLineEdit, QPlainTextEdit, QSlider, QTextEdit
+
+        fw = QApplication.focusWidget()
+        if isinstance(fw, (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox, QSlider)):
+            return False
+        if isinstance(fw, QComboBox) and fw.view() is not None and fw.view().isVisible():
+            return False
+        delta = -1 if key in (Qt.Key_Left, Qt.Key_Up) else 1
+        return self._step_frame(delta)
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.KeyPress and self.isVisible() and self.isActiveWindow():
+            if self._handle_nav_key(event):
                 event.accept()
-                return
+                return True
+        return super().eventFilter(obj, event)
+
+    def keyPressEvent(self, event):
+        if self._handle_nav_key(event):
+            event.accept()
+            return
         super().keyPressEvent(event)
+
+    def closeEvent(self, event):
+        app = QApplication.instance()
+        if app is not None:
+            app.removeEventFilter(self)
+        super().closeEvent(event)

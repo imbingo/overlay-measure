@@ -227,17 +227,20 @@ class MainWindowWorkflowMixin:
             self._append_log(f"已从 Z-stack 接收{layer_name}图像：{image.display_name}")
 
         def _handle_main_keypress(self, event) -> bool:
-            if event.key() not in (Qt.Key_Left, Qt.Key_Right) or self._calculation_running:
+            key = event.key()
+            if key not in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down) or self._calculation_running:
                 return False
-            from PySide6.QtWidgets import QAbstractItemView, QAbstractSpinBox, QSlider
+            from PySide6.QtWidgets import QAbstractItemView, QAbstractSpinBox, QComboBox, QPlainTextEdit, QSlider, QTextEdit
 
             fw = QApplication.focusWidget()
-            if isinstance(fw, (QLineEdit, QAbstractSpinBox, QSlider, QAbstractItemView)):
+            if isinstance(fw, (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox, QSlider, QAbstractItemView)):
                 return False
-            if event.key() == Qt.Key_Left and self.batch_preview_previous_btn.isEnabled():
+            if isinstance(fw, QComboBox) and fw.view() is not None and fw.view().isVisible():
+                return False
+            if key in (Qt.Key_Left, Qt.Key_Up) and self.batch_preview_previous_btn.isEnabled():
                 self.show_previous_batch_preview()
                 return True
-            if event.key() == Qt.Key_Right and self.batch_preview_next_btn.isEnabled():
+            if key in (Qt.Key_Right, Qt.Key_Down) and self.batch_preview_next_btn.isEnabled():
                 self.show_next_batch_preview()
                 return True
             return False

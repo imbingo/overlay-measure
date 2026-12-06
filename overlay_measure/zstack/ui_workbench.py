@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, List, Optional, Tuple
 
 import numpy as np
-from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QThread, Signal
+from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt, QThread, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -767,6 +767,11 @@ class ZStackWorkbenchDialog(QDialog):
         self._sync_pixel_sizes_from_main(notify=False)
         self.refresh_batch_import_button()
         theme_manager().register(self)
+        from PySide6.QtWidgets import QApplication
+
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
 
     def _build_ui(self) -> None:
         self.setStyleSheet(
@@ -806,6 +811,8 @@ class ZStackWorkbenchDialog(QDialog):
 
         self.prev_layer_btn = QToolButton()
         self.prev_layer_btn.setText("‹")
+        self.prev_layer_btn.setFocusPolicy(Qt.NoFocus)
+        self.prev_layer_btn.setToolTip("切换到上一层切片（支持 ← / ↑ 键）")
         self.prev_layer_btn.clicked.connect(lambda: self._step_layer(-1))
         self.layer_spin = QSpinBox()
         self.layer_spin.setPrefix("层 ")
@@ -814,6 +821,8 @@ class ZStackWorkbenchDialog(QDialog):
         self.layer_spin.valueChanged.connect(self._on_layer_changed)
         self.next_layer_btn = QToolButton()
         self.next_layer_btn.setText("›")
+        self.next_layer_btn.setFocusPolicy(Qt.NoFocus)
+        self.next_layer_btn.setToolTip("切换到下一层切片（支持 → / ↓ 键）")
         self.next_layer_btn.clicked.connect(lambda: self._step_layer(1))
         self.mip_toggle_btn = QPushButton("MIP")
         self.mip_toggle_btn.setCheckable(True)
@@ -1677,15 +1686,31 @@ class ZStackWorkbenchDialog(QDialog):
         self.status_label.setText(f"已导出 {len(written)} 个文件至 {out_dir}")
         QMessageBox.information(self, "导出完成", f"已导出 {len(written)} 个结果文件到：\n{out_dir}")
 
-    def keyPressEvent(self, event) -> None:
-        if event.key() in (Qt.Key_Left, Qt.Key_Right) and self._dataset is not None:
-            from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QLineEdit
+    def _handle_layer_nav_key(self, event) -> bool:
+        key = event.key()
+        if key not in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down) or self._dataset is None:
+            return False
+        from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QLineEdit, QPlainTextEdit, QTextEdit
 
-            fw = QApplication.focusWidget()
-            if not isinstance(fw, (QLineEdit, QAbstractSpinBox, QSlider)):
-                self._step_layer(-1 if event.key() == Qt.Key_Left else 1)
+        fw = QApplication.focusWidget()
+        if isinstance(fw, (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox, QSlider)):
+            return False
+        if isinstance(fw, QComboBox) and fw.view() is not None and fw.view().isVisible():
+            return False
+        self._step_layer(-1 if key in (Qt.Key_Left, Qt.Key_Up) else 1)
+        return True
+
+    def eventFilter(self, obj, event) -> bool:
+        if event.type() == QEvent.KeyPress and self.isVisible() and self.isActiveWindow():
+            if self._handle_layer_nav_key(event):
                 event.accept()
-                return
+                return True
+        return super().eventFilter(obj, event)
+
+    def keyPressEvent(self, event) -> None:
+        if self._handle_layer_nav_key(event):
+            event.accept()
+            return
         super().keyPressEvent(event)
 
     def closeEvent(self, event) -> None:
@@ -1695,5 +1720,10 @@ class ZStackWorkbenchDialog(QDialog):
                 event.ignore()
                 QMessageBox.information(self, "Z-stack 分析", "后台任务仍在安全停止，请稍候再次关闭。")
                 return
+        from PySide6.QtWidgets import QApplication
+
+        app = QApplication.instance()
+        if app is not None:
+            app.removeEventFilter(self)
         theme_manager().unregister(self)
         super().closeEvent(event)
