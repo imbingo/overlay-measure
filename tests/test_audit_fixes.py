@@ -402,3 +402,37 @@ def test_image_loader_display_and_diagnostics_bridge_and_exporter_safety(tmp_pat
     # export_data_tables sanitizes sheet/csv names.
     export_data_tables(str(tmp_path / "csv_out"), {"../bad:name": [{"val": "=SUM(A1:A2)"}]})
     assert not (tmp_path / "bad_name.csv").exists()
+
+
+def test_collect_batch_paths_skips_non_matrix_text_and_keeps_numeric_matrix(tmp_path):
+    (tmp_path / "README.txt").write_text("SOMA demo z-stack dataset\n", encoding="utf-8")
+    (tmp_path / "summary.csv").write_text("name,dx,dy\nsample1,0.1,0.2\n", encoding="utf-8")
+    matrix_txt = tmp_path / "m_01.txt"
+    matrix_txt.write_text("10 20 30\n40 50 60\n", encoding="utf-8")
+    png_file = tmp_path / "z_01.png"
+    cv2.imwrite(str(png_file), np.full((24, 24), 120, dtype=np.uint8))
+
+    collected = [Path(p).name for p in MainWindow._collect_batch_paths(str(tmp_path), recursive=False)]
+    assert collected == ["m_01.txt", "z_01.png"]
+
+    app = _app()
+    window = MainWindow()
+    try:
+        # All-invalid input must not pollute batch_images.
+        bad_ref = BatchImageRef.from_path(str(tmp_path / "README.txt"))
+        with pytest.raises(ValueError):
+            window._append_batch_image_data("Mark1", "upper", [bad_ref])
+        assert window.batch_images["Mark1"]["upper"] == []
+
+        # Mixed input falls back to the first valid image for preview instead of leaving canvas blank.
+        good_ref = BatchImageRef.from_path(str(png_file))
+        added, dup = window._append_batch_image_data("Mark1", "upper", [bad_ref, good_ref])
+        window._set_combo_value(window.measurement_run_mode_combo, "Batch")
+        window._sync_current_mark_images()
+        assert (added, dup) == (2, 0)
+        assert window.upper_image is not None
+        assert Path(window.upper_image.path).name == "z_01.png"
+        assert window._batch_detail_last_single_index == 2
+    finally:
+        window.close()
+        app.processEvents()

@@ -55,7 +55,7 @@ from .batch_image_store import BatchImageRef, resolve_image
 from .candidate_ordering import assign_spatial_candidate_ids, candidate_display_label, resolve_preferred_candidate
 from .export_naming import build_export_filename
 from .export_visualization import render_measurement_image
-from .image_loader import SUPPORTED_EXTENSIONS, display_to_uint8, load_image
+from .image_loader import SUPPORTED_EXTENSIONS, display_to_uint8, is_numeric_matrix_text_file, load_image
 from .measurement_engine import run_measurement_job
 from .geometry_models import GeometryProgram, GeometryRunResult
 from .measurement_service import attach_algorithm_path, describe_algorithm_path, detect_manual_roi
@@ -821,11 +821,16 @@ class MainWindowWorkflowMixin:
         def _collect_batch_paths(cls, folder: str, recursive: bool) -> list[str]:
             root = Path(folder)
             iterator = root.rglob("*") if recursive else root.iterdir()
-            paths = [
-                path
-                for path in iterator
-                if path.is_file() and path.suffix.lower() in SUPPORTED_EXTENSIONS
-            ]
+            paths = []
+            for path in iterator:
+                if not path.is_file():
+                    continue
+                ext = path.suffix.lower()
+                if ext not in SUPPORTED_EXTENSIONS:
+                    continue
+                if ext in {".txt", ".csv"} and not is_numeric_matrix_text_file(path):
+                    continue
+                paths.append(path)
             paths.sort(key=lambda path: cls._natural_path_sort_key(path, root))
             return [str(path) for path in paths]
 
@@ -842,23 +847,37 @@ class MainWindowWorkflowMixin:
             self._ensure_mark_runtime(mark_id)
             target = self.batch_images.setdefault(mark_id, {}).setdefault(layer, [])
             known_paths = {self._batch_image_path_key(image) for image in target}
-            added = 0
+            pending: list = []
             duplicates = 0
             for image in images:
                 path_key = self._batch_image_path_key(image)
                 if path_key in known_paths:
                     duplicates += 1
                     continue
-                target.append(image)
+                pending.append(image)
                 known_paths.add(path_key)
-                added += 1
 
+            added = len(pending)
             if added:
+                candidates = target + pending
+                preview_image = None
+                preview_index = 1
+                last_exc: Exception | None = None
+                for idx, item in enumerate(candidates, start=1):
+                    try:
+                        preview_image = resolve_image(item)
+                        preview_index = idx
+                        break
+                    except Exception as exc:
+                        last_exc = exc
+                if preview_image is None:
+                    raise last_exc if last_exc is not None else ValueError("未能读取任何有效图像。")
+                target.extend(pending)
                 self.batch_run_records[mark_id] = []
                 self.batch_overlays[mark_id] = []
                 self._batch_detail_run_index = 1
-                self._batch_detail_last_single_index = 1
-                self._set_image_for_layer(mark_id, layer, resolve_image(target[0]), "batch_preview")
+                self._batch_detail_last_single_index = preview_index
+                self._set_image_for_layer(mark_id, layer, preview_image, "batch_preview")
                 self._invalidate_image_dependent_results(mark_id, layer)
             return added, duplicates
 

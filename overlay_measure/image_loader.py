@@ -41,6 +41,46 @@ def _load_raster_image_unicode_safe(path: str) -> np.ndarray:
     return arr
 
 
+def is_numeric_matrix_text_file(path: str | Path, *, max_lines: int = 5) -> bool:
+    """Quickly check whether a .txt/.csv file looks like a 2D numeric matrix.
+
+    Used during folder batch scanning so prose/documentation files (e.g.
+    ``README.txt``) or text-header CSV exports are skipped automatically.
+    """
+    p = Path(path)
+    ext = p.suffix.lower()
+    if ext not in {".txt", ".csv"} or not p.is_file():
+        return False
+    delimiter = "," if ext == ".csv" else None
+    for encoding in ("utf-8-sig", "gbk"):
+        try:
+            with p.open("r", encoding=encoding) as fh:
+                col_count: int | None = None
+                checked = 0
+                for raw_line in fh:
+                    stripped = raw_line.strip()
+                    if not stripped or stripped.startswith("#"):
+                        continue
+                    tokens = [tok.strip() for tok in stripped.split(delimiter)] if delimiter else stripped.split()
+                    if len(tokens) < 2:
+                        return False
+                    for tok in tokens:
+                        float(tok)
+                    if col_count is None:
+                        col_count = len(tokens)
+                    elif len(tokens) != col_count:
+                        return False
+                    checked += 1
+                    if checked >= max_lines:
+                        break
+                return checked > 0
+        except UnicodeDecodeError:
+            continue
+        except (OSError, ValueError):
+            return False
+    return False
+
+
 def _load_numeric_matrix(path: str, ext: str) -> np.ndarray:
     p = Path(path)
     if not p.exists():
