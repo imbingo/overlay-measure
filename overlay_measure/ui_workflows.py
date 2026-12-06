@@ -55,7 +55,7 @@ from .batch_image_store import BatchImageRef, resolve_image
 from .candidate_ordering import assign_spatial_candidate_ids, candidate_display_label, resolve_preferred_candidate
 from .export_naming import build_export_filename
 from .export_visualization import render_measurement_image
-from .image_loader import SUPPORTED_EXTENSIONS, display_to_uint8, is_numeric_matrix_text_file, load_image
+from .image_loader import SUPPORTED_EXTENSIONS, display_to_uint8, is_supported_text_data_file, load_image
 from .measurement_engine import run_measurement_job
 from .geometry_models import GeometryProgram, GeometryRunResult
 from .measurement_service import attach_algorithm_path, describe_algorithm_path, detect_manual_roi
@@ -828,7 +828,7 @@ class MainWindowWorkflowMixin:
                 ext = path.suffix.lower()
                 if ext not in SUPPORTED_EXTENSIONS:
                     continue
-                if ext in {".txt", ".csv"} and not is_numeric_matrix_text_file(path):
+                if ext in {".txt", ".csv"} and not is_supported_text_data_file(path):
                     continue
                 paths.append(path)
             paths.sort(key=lambda path: cls._natural_path_sort_key(path, root))
@@ -913,7 +913,7 @@ class MainWindowWorkflowMixin:
                         QMessageBox.warning(self, "未找到图像", "所选文件夹中没有可导入的图像或矩阵文件。")
             else:
                 dialog = QFileDialog(self, title, self.dialog_state_store.directory("batch_files"))
-                dialog.setNameFilter("图像 (*.png *.jpg *.jpeg *.bmp *.tif *.tiff);;矩阵 (*.csv *.txt *.npy);;全部文件 (*)")
+                dialog.setNameFilter("全部支持格式 (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.csv *.txt *.npy);;图像 (*.png *.jpg *.jpeg *.bmp *.tif *.tiff);;矩阵/点云 (*.csv *.txt *.npy);;全部文件 (*)")
                 dialog.setFileMode(QFileDialog.ExistingFiles)
                 last_path = self.dialog_state_store.last_path("batch_files")
                 if last_path:
@@ -1096,7 +1096,7 @@ class MainWindowWorkflowMixin:
 
         def _choose_image_file(self, title: str) -> str:
             dialog = QFileDialog(self, title, self.dialog_state_store.directory("image_import"))
-            dialog.setNameFilter("图像 (*.png *.jpg *.jpeg *.bmp *.tif *.tiff);;矩阵 (*.csv *.txt *.npy);;全部文件 (*)")
+            dialog.setNameFilter("全部支持格式 (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.csv *.txt *.npy);;图像 (*.png *.jpg *.jpeg *.bmp *.tif *.tiff);;矩阵/点云 (*.csv *.txt *.npy);;全部文件 (*)")
             dialog.setFileMode(QFileDialog.ExistingFile)
             last_path = self.dialog_state_store.last_path("image_import")
             if last_path:

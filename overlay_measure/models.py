@@ -18,6 +18,7 @@ class ImageData:
     source_dtype: str = ""
     source_min: float = 0.0
     source_max: float = 0.0
+    point_cloud: Optional[object] = None
 
 
 @dataclass

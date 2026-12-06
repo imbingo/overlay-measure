@@ -1009,6 +1009,28 @@ class MainWindowBuilderMixin:
             rz_section.add_widget(group_rz)
             layout.addWidget(rz_section)
 
+            self.cmm_param_group = QGroupBox("三坐标点云参数（CMM）")
+            cmm_form = QFormLayout(self.cmm_param_group)
+            self.cmm_unit_combo = SidebarComboBox()
+            self.cmm_unit_combo.addItem("自动识别（默认 mm）", "Auto")
+            self.cmm_unit_combo.addItem("毫米 (mm)", "mm")
+            self.cmm_unit_combo.addItem("微米 (μm)", "um")
+            self.cmm_ransac_threshold_spin = SidebarDoubleSpinBox()
+            self.cmm_ransac_threshold_spin.setRange(0.05, 500.0)
+            self.cmm_ransac_threshold_spin.setDecimals(3)
+            self.cmm_ransac_threshold_spin.setSingleStep(0.5)
+            self.cmm_ransac_threshold_spin.setValue(4.0)
+            self.cmm_mode_hint = QLabel(
+                "三坐标点云模式：已跳过图像找边与像素换算，直接拟合原始物理坐标；图像找边参数已自动置灰。"
+            )
+            self.cmm_mode_hint.setWordWrap(True)
+            self.cmm_mode_hint.setObjectName("statusCaption")
+            cmm_form.addRow("点云坐标单位", self.cmm_unit_combo)
+            cmm_form.addRow("CMM 离群阈值 (μm)", self.cmm_ransac_threshold_spin)
+            cmm_form.addRow(self.cmm_mode_hint)
+            self.cmm_param_group.setVisible(False)
+            layout.addWidget(self.cmm_param_group)
+
             quality_section = CollapsibleSection("识别质量门槛", True)
             quality_group = QGroupBox("质量预设")
             quality_layout = QVBoxLayout(quality_group)
@@ -1104,6 +1126,7 @@ class MainWindowBuilderMixin:
                 self.sigma_spin, self.canny_low_spin, self.canny_high_spin, self.min_gradient_spin,
                 self.profile_half_spin, self.profile_step_spin, self.residual_limit_spin,
                 self.min_edge_points_spin, self.measurement_timeout_spin, self.production_search_spin,
+                self.cmm_ransac_threshold_spin,
                 self.rz_l_spin, self.rz_limit_spin,
                 self.dx_limit_spin, self.dy_limit_spin, self.r_limit_spin,
             ):
@@ -1112,6 +1135,7 @@ class MainWindowBuilderMixin:
                 control.toggled.connect(self.on_algorithm_parameter_edited)
             for control in (self.polarity_combo, self.fit_mode_combo, self.upper_fit_mode_combo, self.lower_fit_mode_combo, self.rz_layout_combo):
                 control.currentIndexChanged.connect(self.on_algorithm_parameter_edited)
+            self.cmm_unit_combo.currentIndexChanged.connect(self.on_cmm_unit_changed)
             for quality_control in (
                 self.conf_min_spin,
                 self.production_coverage_spin,

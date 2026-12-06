@@ -81,6 +81,15 @@ def is_numeric_matrix_text_file(path: str | Path, *, max_lines: int = 5) -> bool
     return False
 
 
+def is_supported_text_data_file(path: str | Path) -> bool:
+    """Return True if a .txt/.csv file is either a 2D numeric matrix or a CMM point cloud."""
+    if is_numeric_matrix_text_file(path):
+        return True
+    from .cmm_point_cloud import is_cmm_point_cloud_text_file
+
+    return is_cmm_point_cloud_text_file(path)
+
+
 def _load_numeric_matrix(path: str, ext: str) -> np.ndarray:
     p = Path(path)
     if not p.exists():
@@ -122,7 +131,19 @@ def load_image(path: str) -> ImageData:
         except Exception as exc:
             raise ValueError(f"无法读取 npy 文件：{path}\n原因：{exc}") from exc
     elif ext in {".csv", ".txt"}:
-        arr = _load_numeric_matrix(str(p), ext)
+        from .cmm_point_cloud import load_cmm_point_cloud_image
+
+        try:
+            arr = _load_numeric_matrix(str(p), ext)
+        except ValueError:
+            cmm_img = load_cmm_point_cloud_image(p)
+            if cmm_img is not None:
+                return cmm_img
+            raise
+        if arr.ndim == 2 and arr.shape[1] in (2, 3, 6) and arr.shape[0] >= 3 and arr.shape[0] > arr.shape[1]:
+            cmm_img = load_cmm_point_cloud_image(p)
+            if cmm_img is not None:
+                return cmm_img
     else:
         arr = _load_raster_image_unicode_safe(str(p))
         if arr.ndim == 3:

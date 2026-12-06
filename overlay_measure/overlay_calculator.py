@@ -25,26 +25,32 @@ def _um_to_px(value_um: float, pixel_size_um: float) -> float:
 
 def calculate_overlay(mark_id: str, upper: DetectionResult, lower: DetectionResult, config: MeasurementConfig) -> OverlayResult:
     """Calculate overlay misalignment as Lower (target) minus Upper (reference), Y up-positive."""
-    off_x_px = config.registration_offset_x_um / config.pixel_size_x_um if config.pixel_size_x_um else 0.0
-    off_y_px = config.registration_offset_y_um / config.pixel_size_y_um if config.pixel_size_y_um else 0.0
-
-    # Registration offsets are specified in equipment coordinates (X right-positive,
-    # Y up-positive). Under Lower - Upper, subtract offset from lower in equipment
-    # coordinates (which is -off_x_px in X, +off_y_px in image Y-down).
-    lower_x_corr_px = lower.center_x_px - off_x_px
-    lower_y_corr_px = lower.center_y_px + off_y_px
-
-    # Internal image coordinates use X right-positive and Y down-positive.
-    # Measurement output follows UI/equipment coordinates:
-    # X right-positive, Y up-positive, defined as Lower - Upper.
-    delta_x_px = lower_x_corr_px - upper.center_x_px
-    delta_y_image_px = lower_y_corr_px - upper.center_y_px
-    delta_y_px = -delta_y_image_px
     comp_x_um, comp_y_um = _angle_compensation_um(config)
-    delta_x_um = delta_x_px * config.pixel_size_x_um + comp_x_um
-    delta_y_um = delta_y_px * config.pixel_size_y_um + comp_y_um
-    delta_x_px += _um_to_px(comp_x_um, config.pixel_size_x_um)
-    delta_y_px += _um_to_px(comp_y_um, config.pixel_size_y_um)
+    if upper.shape_params.get("cmm_source_unit") and lower.shape_params.get("cmm_source_unit"):
+        delta_x_um = (lower.center_x_um - config.registration_offset_x_um) - upper.center_x_um + comp_x_um
+        delta_y_um = (lower.center_y_um - config.registration_offset_y_um) - upper.center_y_um + comp_y_um
+        delta_x_px = _um_to_px(delta_x_um, config.pixel_size_x_um)
+        delta_y_px = _um_to_px(delta_y_um, config.pixel_size_y_um)
+    else:
+        off_x_px = config.registration_offset_x_um / config.pixel_size_x_um if config.pixel_size_x_um else 0.0
+        off_y_px = config.registration_offset_y_um / config.pixel_size_y_um if config.pixel_size_y_um else 0.0
+
+        # Registration offsets are specified in equipment coordinates (X right-positive,
+        # Y up-positive). Under Lower - Upper, subtract offset from lower in equipment
+        # coordinates (which is -off_x_px in X, +off_y_px in image Y-down).
+        lower_x_corr_px = lower.center_x_px - off_x_px
+        lower_y_corr_px = lower.center_y_px + off_y_px
+
+        # Internal image coordinates use X right-positive and Y down-positive.
+        # Measurement output follows UI/equipment coordinates:
+        # X right-positive, Y up-positive, defined as Lower - Upper.
+        delta_x_px = lower_x_corr_px - upper.center_x_px
+        delta_y_image_px = lower_y_corr_px - upper.center_y_px
+        delta_y_px = -delta_y_image_px
+        delta_x_um = delta_x_px * config.pixel_size_x_um + comp_x_um
+        delta_y_um = delta_y_px * config.pixel_size_y_um + comp_y_um
+        delta_x_px += _um_to_px(comp_x_um, config.pixel_size_x_um)
+        delta_y_px += _um_to_px(comp_y_um, config.pixel_size_y_um)
     r_um = math.hypot(delta_x_um, delta_y_um)
 
     if not (math.isfinite(delta_x_um) and math.isfinite(delta_y_um) and math.isfinite(r_um)):

@@ -209,6 +209,14 @@ def detect_manual_roi(
     config: MeasurementConfig,
     cancelled: Optional[Callable[[], bool]] = None,
 ) -> DetectionResult:
+    if getattr(image, "point_cloud", None) is not None:
+        from .cmm_point_cloud import detect_cmm_manual_roi
+
+        return attach_algorithm_path(
+            detect_cmm_manual_roi(mark_id, layer, image, roi, params, config),
+            "Manual",
+        )
+
     if getattr(roi, "roi_type", "") == "Approximate Line":
         return attach_algorithm_path(
             detect_approximate_line(mark_id, layer, image, roi, params, config),

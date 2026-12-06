@@ -452,6 +452,11 @@ class MainWindowStateMixin:
             self.params.polarity = self._combo_value(self.polarity_combo)
             self.params.measurement_timeout_s = self.measurement_timeout_spin.value()
             self.params.auto_refine_roi_type = self._combo_value(self.roi_type_combo)
+            if hasattr(self, "cmm_unit_combo"):
+                self._cmm_unit_mode = self._combo_value(self.cmm_unit_combo) or "Auto"
+            if hasattr(self, "cmm_ransac_threshold_spin"):
+                self._cmm_ransac_threshold_um = self.cmm_ransac_threshold_spin.value()
+                self._sync_cmm_settings_to_images()
 
         def _push_config_to_ui(self):
             blocked_widgets = [
@@ -503,6 +508,8 @@ class MainWindowStateMixin:
                     "min_edge_points_spin",
                     "polarity_combo",
                     "measurement_timeout_spin",
+                    "cmm_unit_combo",
+                    "cmm_ransac_threshold_spin",
                     "roi_type_combo",
                     "auto_reference_combo",
                     "auto_target_combo",
@@ -567,6 +574,10 @@ class MainWindowStateMixin:
                 self.min_edge_points_spin.setValue(self.params.min_edge_points)
                 self._set_combo_value(self.polarity_combo, self.params.polarity)
                 self.measurement_timeout_spin.setValue(getattr(self.params, "measurement_timeout_s", 180))
+                if hasattr(self, "cmm_unit_combo"):
+                    self._set_combo_value(self.cmm_unit_combo, getattr(self, "_cmm_unit_mode", "Auto"))
+                if hasattr(self, "cmm_ransac_threshold_spin"):
+                    self.cmm_ransac_threshold_spin.setValue(float(getattr(self, "_cmm_ransac_threshold_um", 4.0)))
                 if hasattr(self, "roi_type_combo"):
                     self._set_combo_value(
                         self.roi_type_combo,
@@ -1255,7 +1266,63 @@ class MainWindowStateMixin:
                     self._syncing_parameter_controls = False
             self._refresh_all_widgets()
 
+        def _has_cmm_point_cloud(self) -> bool:
+            return (
+                getattr(self.upper_image, "point_cloud", None) is not None
+                or getattr(self.lower_image, "point_cloud", None) is not None
+            )
+
+        def _refresh_cmm_mode_controls(self) -> None:
+            is_cmm = self._has_cmm_point_cloud()
+            if hasattr(self, "cmm_param_group"):
+                self.cmm_param_group.setVisible(is_cmm)
+            locked = self._is_measurement_running() if hasattr(self, "_is_measurement_running") else False
+            image_only_controls = (
+                "sigma_spin",
+                "canny_low_spin",
+                "canny_high_spin",
+                "min_gradient_spin",
+                "profile_half_spin",
+                "profile_step_spin",
+                "residual_limit_spin",
+                "min_edge_points_spin",
+                "polarity_combo",
+                "pixel_x_spin",
+                "pixel_y_spin",
+                "production_search_spin",
+            )
+            for name in image_only_controls:
+                widget = getattr(self, name, None)
+                if widget is not None:
+                    widget.setEnabled((not locked) and (not is_cmm))
+
+        def _sync_cmm_settings_to_images(self) -> None:
+            from .cmm_point_cloud import rescale_cmm_image_unit
+
+            unit_mode = getattr(self, "_cmm_unit_mode", "Auto")
+            thresh_um = float(getattr(self, "_cmm_ransac_threshold_um", 4.0))
+            seen: set[int] = set()
+            images = [self.upper_image, self.lower_image]
+            for mark_layers in self.mark_images.values():
+                images.extend(mark_layers.values())
+            for img in images:
+                if img is None or id(img) in seen:
+                    continue
+                seen.add(id(img))
+                cloud = getattr(img, "point_cloud", None)
+                if cloud is not None:
+                    rescale_cmm_image_unit(img, unit_mode)
+                    cloud.ransac_threshold_um = thresh_um
+
+        def on_cmm_unit_changed(self, *args) -> None:
+            if getattr(self, "_syncing_parameter_controls", False):
+                return
+            self._cmm_unit_mode = self._combo_value(self.cmm_unit_combo) or "Auto"
+            self._sync_cmm_settings_to_images()
+            self.on_algorithm_parameter_edited()
+
         def _refresh_all_widgets(self, *args):
+            self._refresh_cmm_mode_controls()
             self._refresh_roi_index_combo()
             self._refresh_batch_preview_controls()
             if hasattr(self, "batch_detail_bar"):
