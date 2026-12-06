@@ -398,3 +398,52 @@ def test_zstack_workbench_supports_left_right_up_down_arrow_keys(tmp_path: Path)
     finally:
         win.close()
         app.processEvents()
+
+
+def test_receive_zstack_image_preserves_existing_main_batch_preview(tmp_path: Path) -> None:
+    from overlay_measure.batch_image_store import BatchImageRef
+    from overlay_measure.models import ImageData
+
+    paths = []
+    for idx in range(3):
+        p = tmp_path / f"z_{idx + 1:02d}.png"
+        cv2.imwrite(str(p), np.full((32, 32), 50 + idx * 20, dtype=np.uint8))
+        paths.append(p)
+
+    app = QApplication.instance() or QApplication([])
+    win = MainWindow()
+    try:
+        win._set_combo_value(win.measurement_run_mode_combo, "Batch")
+        win.batch_images["Mark1"]["upper"] = [BatchImageRef.from_path(str(p)) for p in paths]
+        win._batch_detail_last_single_index = 1
+        win._sync_current_mark_images()
+        win._refresh_all_widgets()
+        assert not win.batch_preview_nav.isHidden()
+
+        mip_img = ImageData(
+            path="zstack://mip",
+            gray=np.full((32, 32), 200.0, dtype=np.float32),
+            display_name="Z-stack MIP",
+            source_dtype="uint8",
+            source_min=0.0,
+            source_max=255.0,
+        )
+        win._receive_zstack_image("upper", mip_img)
+        app.processEvents()
+
+        # Batch preview stays active, original 3 frames preserved, MIP appended as 4/4 and displayed
+        assert win._is_batch_mode() is True
+        assert not win.batch_preview_nav.isHidden()
+        assert len(win.batch_images["Mark1"]["upper"]) == 4
+        assert win._batch_detail_last_single_index == 4
+        assert win.upper_image is not None
+        assert win.upper_image.display_name == "Z-stack MIP"
+        assert "4/4" in win.batch_preview_index_label.text()
+
+        # Stepping left returns to the original 3rd batch slice cleanly
+        win.show_previous_batch_preview()
+        assert win._batch_detail_last_single_index == 3
+        assert Path(win.upper_image.path) == paths[2]
+    finally:
+        win.close()
+        app.processEvents()

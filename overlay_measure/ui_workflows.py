@@ -217,8 +217,25 @@ class MainWindowWorkflowMixin:
                 self.mode_combo.setCurrentText("双图模式")
             mark_id = self._current_mark_id()
             self._ensure_mark_runtime(mark_id)
-            self._switch_to_single_measurement_after_top_import()
-            self._set_image_for_layer(mark_id, target_layer, image, "single")
+            has_existing_batch = self._is_batch_mode() and any(
+                self.batch_images.get(m, {}).get(l)
+                for m in ("Mark1", "Mark2")
+                for l in ("upper", "lower")
+            )
+            if has_existing_batch:
+                target = self.batch_images.setdefault(mark_id, {}).setdefault(target_layer, [])
+                if target and getattr(target[-1], "display_name", "") == image.display_name and getattr(target[-1], "path", "") == image.path:
+                    target[-1] = image
+                else:
+                    target.append(image)
+                self.batch_run_records[mark_id] = []
+                self.batch_overlays[mark_id] = []
+                self._batch_detail_run_index = 1
+                self._batch_detail_last_single_index = len(target)
+                self._set_image_for_layer(mark_id, target_layer, image, "batch_preview")
+            else:
+                self._switch_to_single_measurement_after_top_import()
+                self._set_image_for_layer(mark_id, target_layer, image, "single")
             self._invalidate_image_dependent_results(mark_id, target_layer)
             self._sync_current_mark_images()
             self._refresh_auto_selection_combos()
