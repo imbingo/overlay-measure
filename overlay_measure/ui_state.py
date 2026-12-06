@@ -147,7 +147,7 @@ class MainWindowStateMixin:
             engineering = True
             self.operation_mode_combo.setVisible(False)
             self.more_actions_btn.setVisible(True)
-            self.soma_diagnostics_btn.setVisible(True)
+            self.soma_diagnostics_btn.setVisible(False)
             self.soma_diagnostics_btn.setEnabled(not self._calculation_running)
             self.image_mode_label.setVisible(True)
             self.mode_combo.setVisible(True)

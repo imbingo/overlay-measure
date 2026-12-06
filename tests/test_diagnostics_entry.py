@@ -14,22 +14,24 @@ def test_engineering_diagnostics_entry_is_visible_and_opens_dialog(size):
     try:
         window._set_operation_mode('Engineering',authenticated=True)
         window.resize(*size);window.show();app.processEvents()
-        button=window.soma_diagnostics_btn
-        assert window.command_bar.layout().indexOf(button)>=0
-        assert button.isVisible()
-        assert window.command_bar.rect().contains(button.geometry())
-        assert button.isEnabled()
-        assert not window.soma_diagnostics_action.isVisible()
-        QTest.mouseClick(button,Qt.LeftButton)
+        more_btn=window.more_actions_btn
+        action=window.soma_diagnostics_action
+        assert window.command_bar.layout().indexOf(more_btn)>=0
+        assert more_btn.isVisible()
+        assert window.command_bar.rect().contains(more_btn.geometry())
+        assert not window.soma_diagnostics_btn.isVisible()
+        assert action.isVisible()
+        assert action.isEnabled()
+        action.trigger()
         app.processEvents()
         assert window._soma_diagnostics_dialog.isVisible()
         assert window._soma_diagnostics_dialog.session.a is None
         window._soma_diagnostics_dialog.close()
         window._set_calculation_running(True)
-        assert not button.isEnabled()
+        assert not action.isEnabled()
         window._set_calculation_running(False)
-        assert button.isVisible()
-        assert button.isEnabled()
+        assert action.isVisible()
+        assert action.isEnabled()
     finally:
         window.close();app.processEvents()
 

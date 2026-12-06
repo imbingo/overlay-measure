@@ -356,7 +356,7 @@ class MainWindowBuilderMixin:
             self.parameter_comparison_action.triggered.connect(self.start_parameter_comparison)
             self.soma_diagnostics_action = self.more_actions_menu.addAction("上下层轮廓对比")
             self.soma_diagnostics_action.triggered.connect(self.start_soma_diagnostics)
-            self.soma_diagnostics_action.setVisible(False)
+            self.soma_diagnostics_action.setVisible(True)
             self.zstack_action = self.more_actions_menu.addAction("Z-stack 分析")
             self.zstack_action.triggered.connect(self.start_zstack_workbench)
             self.reset_measurement_action = self.more_actions_menu.addAction("重置测量")
@@ -365,6 +365,7 @@ class MainWindowBuilderMixin:
             self.soma_diagnostics_btn = QPushButton("上下层对比")
             self.soma_diagnostics_btn.setToolTip("直接查看主页面上下层轮廓：自动配准、边缘叠加、局部位移与灰度梯度")
             self.soma_diagnostics_btn.clicked.connect(self.start_soma_diagnostics)
+            self.soma_diagnostics_btn.setVisible(False)
 
             command_layout.addWidget(self.image_mode_label)
             command_layout.addWidget(self.mode_combo)
