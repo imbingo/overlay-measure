@@ -398,11 +398,14 @@ class MainWindowBuilderMixin:
             root.addWidget(workspace, stretch=1)
 
             center = QWidget()
+            self.center_pane = center
             center_layout = QVBoxLayout(center)
             center_layout.setContentsMargins(0, 0, 0, 0)
             center_layout.setSpacing(10)
 
-            image_row = QHBoxLayout()
+            self.image_row_widget = QWidget()
+            image_row = QHBoxLayout(self.image_row_widget)
+            image_row.setContentsMargins(0, 0, 0, 0)
             image_row.setSpacing(8)
             self.upper_canvas = ImageCanvas("上层图像 / 单图", fixed_layer=None)
             self.lower_canvas = ImageCanvas("下层图像", fixed_layer="lower")
@@ -410,22 +413,7 @@ class MainWindowBuilderMixin:
             self.lower_image_card = self._build_image_card("下层图像", "lower", self.lower_canvas)
             image_row.addWidget(self.upper_image_card, stretch=1)
             image_row.addWidget(self.lower_image_card, stretch=1)
-            center_layout.addLayout(image_row, stretch=4)
-
-            self.results_collapse_btn = QToolButton()
-            self.results_collapse_btn.setObjectName("resultsCollapseButton")
-            self.results_collapse_btn.setText("▾")
-            self.results_collapse_btn.setToolTip("收起下方结果与明细，扩大主图区域")
-            self.results_collapse_btn.setCheckable(True)
-            self.results_collapse_btn.setChecked(False)
-            self.results_collapse_btn.setFocusPolicy(Qt.NoFocus)
-            self.results_collapse_btn.setFixedSize(48, 14)
-            self.results_collapse_btn.setStyleSheet(
-                "QToolButton#resultsCollapseButton { padding: 0px; font-size: 11px; border-radius: 7px; }"
-            )
-            self.results_collapse_btn.setCursor(Qt.PointingHandCursor)
-            self.results_collapse_btn.toggled.connect(self.toggle_results_panel)
-            center_layout.addWidget(self.results_collapse_btn, stretch=0, alignment=Qt.AlignHCenter)
+            center_layout.addWidget(self.image_row_widget, stretch=4)
 
             self.results_dock_container = QWidget()
             results_dock_layout = QVBoxLayout(self.results_dock_container)
@@ -501,7 +489,36 @@ class MainWindowBuilderMixin:
             result_layout.addWidget(self.result_tabs, stretch=1)
             results_dock_layout.addWidget(result_card, stretch=1)
             center_layout.addWidget(self.results_dock_container, stretch=4)
+
+            # Floating overlay collapse pill at the bottom-center of the image area (0 extra layout height)
+            self.results_collapse_btn = QToolButton(self.center_pane)
+            self.results_collapse_btn.setObjectName("resultsCollapseButton")
+            self.results_collapse_btn.setText("▾")
+            self.results_collapse_btn.setToolTip("收起下方结果与明细，扩大主图区域")
+            self.results_collapse_btn.setCheckable(True)
+            self.results_collapse_btn.setChecked(False)
+            self.results_collapse_btn.setFocusPolicy(Qt.NoFocus)
+            self.results_collapse_btn.setFixedSize(44, 16)
+            self.results_collapse_btn.setStyleSheet(
+                "QToolButton#resultsCollapseButton {"
+                "  background: rgba(15, 23, 42, 165);"
+                "  color: #F8FAFC;"
+                "  border: 1px solid rgba(255, 255, 255, 70);"
+                "  border-radius: 8px;"
+                "  padding: 0px;"
+                "  font-size: 11px;"
+                "}"
+                "QToolButton#resultsCollapseButton:hover {"
+                "  background: rgba(37, 99, 235, 220);"
+                "  border-color: rgba(147, 197, 253, 200);"
+                "}"
+            )
+            self.results_collapse_btn.setCursor(Qt.PointingHandCursor)
+            self.results_collapse_btn.toggled.connect(self.toggle_results_panel)
+            self.results_collapse_btn.raise_()
+
             main_splitter.addWidget(center)
+            main_splitter.splitterMoved.connect(lambda *_: self._reposition_results_collapse_btn())
 
             self.side_tabs = QTabWidget()
             self.side_tabs.setObjectName("sideTabs")

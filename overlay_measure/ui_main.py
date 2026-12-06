@@ -413,10 +413,15 @@ class MainWindow(
             color = label.property("resultColor") or "#1D1D1F"
             label.setStyleSheet(f"color: {color}; font-size: {point_size}px; font-weight: 700;")
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        QTimer.singleShot(0, self._reposition_results_collapse_btn)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._update_summary_typography()
         self._update_toolbar_density()
+        self._reposition_results_collapse_btn()
 
     def eventFilter(self, obj, event):
         from PySide6.QtCore import QEvent

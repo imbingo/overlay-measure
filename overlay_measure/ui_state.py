@@ -1271,6 +1271,20 @@ class MainWindowStateMixin:
                     self._syncing_parameter_controls = False
             self._refresh_all_widgets()
 
+        def _reposition_results_collapse_btn(self) -> None:
+            btn = getattr(self, "results_collapse_btn", None)
+            pane = getattr(self, "center_pane", None)
+            img_box = getattr(self, "image_row_widget", None)
+            if btn is None or pane is None or img_box is None:
+                return
+            geom = img_box.geometry()
+            if geom.width() <= 0 or geom.height() <= 0:
+                return
+            x = geom.x() + (geom.width() - btn.width()) // 2
+            y = max(geom.y() + 2, geom.bottom() - btn.height() - 4)
+            btn.move(x, y)
+            btn.raise_()
+
         def toggle_results_panel(self, collapsed: bool) -> None:
             is_collapsed = bool(collapsed)
             if hasattr(self, "results_dock_container"):
@@ -1284,6 +1298,7 @@ class MainWindowStateMixin:
                 self.results_collapse_btn.setToolTip(
                     "展开下方结果与明细" if is_collapsed else "收起下方结果与明细，扩大主图区域"
                 )
+            QTimer.singleShot(0, self._reposition_results_collapse_btn)
             if not is_collapsed and hasattr(self, "_update_summary_typography"):
                 QTimer.singleShot(0, self._update_summary_typography)
 
