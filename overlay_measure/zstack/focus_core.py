@@ -426,7 +426,8 @@ def build_height_map(
     x_centers_px = 0.5 * (x_edges[:-1] + x_edges[1:])
     y_centers_px = 0.5 * (y_edges[:-1] + y_edges[1:])
     x_um = x_centers_px * px_x
-    y_um = y_centers_px * px_y
+    # V2.6.6 physical Y-up convention: origin at image bottom-left, Y increases upward.
+    y_um = (float(h0) - y_centers_px) * px_y
     xx_um, yy_um = np.meshgrid(x_um, y_um)
     x_px_grid, y_px_grid = np.meshgrid(x_centers_px, y_centers_px)
 
@@ -448,11 +449,21 @@ def build_height_map(
     spike_mask = _spatial_spike_mask(height, raw_valid & (~r2_reject), float(parameters.spike_sigma), int(parameters.spike_max_cluster))
     height[r2_reject | spike_mask] = np.nan
 
+    def _validate_plane_mask(mask: np.ndarray) -> None:
+        n_pts = int(np.count_nonzero(mask))
+        if n_pts < 3:
+            raise ValueError("有效高度点少于 3 个，无法拟合平面。")
+        xs = xx_um[mask]
+        ys = yy_um[mask]
+        centered = np.column_stack([xs - float(np.mean(xs)), ys - float(np.mean(ys)), np.ones(n_pts)])
+        if int(np.linalg.matrix_rank(centered)) < 3:
+            raise ValueError("有效高度点共线，无法确定平面倾角。")
+
     base_mask = np.isfinite(height) & (~excluded_mask)
-    if int(np.count_nonzero(base_mask)) < 3:
-        raise ValueError("有效高度点少于 3 个，无法拟合平面。")
+    _validate_plane_mask(base_mask)
 
     def _fit_plane(mask: np.ndarray) -> Tuple[float, float, float]:
+        _validate_plane_mask(mask)
         n_pts = int(np.count_nonzero(mask))
         mat = np.column_stack([xx_um[mask], yy_um[mask], np.ones(n_pts)])
         coeff, *_ = np.linalg.lstsq(mat, height[mask], rcond=None)
@@ -463,8 +474,6 @@ def build_height_map(
     if sigma_filter > 0:
         for _ in range(8):
             _raise_if_cancelled(cancel_event)
-            if int(np.count_nonzero(inlier_mask)) < 3:
-                break
             a_t, b_t, c_t = _fit_plane(inlier_mask)
             resid_t = height - (a_t * xx_um + b_t * yy_um + c_t)
             rv = resid_t[inlier_mask]
@@ -474,9 +483,8 @@ def build_height_map(
             if not np.isfinite(sig) or sig <= 1e-12:
                 break
             nxt = base_mask & (np.abs(resid_t - med) <= sigma_filter * sig)
-            if int(np.count_nonzero(nxt)) < 3 or np.array_equal(nxt, inlier_mask):
-                if int(np.count_nonzero(nxt)) >= 3:
-                    inlier_mask = nxt
+            _validate_plane_mask(nxt)
+            if np.array_equal(nxt, inlier_mask):
                 break
             inlier_mask = nxt
 
@@ -855,7 +863,7 @@ def analyze_center_drift(
             r["dy_px"] = dy_px
             r["dr_px"] = float(math.hypot(dx_px, dy_px))
             r["dx_um"] = dx_px * px_x
-            r["dy_um"] = dy_px * px_y
+            r["dy_um"] = -dy_px * px_y
             r["dr_um"] = float(math.hypot(r["dx_um"], r["dy_um"]))
         else:
             r["dx_px"] = r["dy_px"] = r["dr_px"] = float("nan")

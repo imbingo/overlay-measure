@@ -69,6 +69,7 @@ class ExposureSweepPoint:
     center_y_px: float = float("nan")
     edge_points: Tuple[Tuple[float, float], ...] = ()
     rejected_points: Tuple[Tuple[float, float], ...] = ()
+    source_index: int = 0
 
 
 @dataclass(frozen=True)
@@ -174,7 +175,7 @@ def evaluate_exposure_sweep(
         )
 
     raw_records = []
-    for frame in frames:
+    for orig_index, frame in enumerate(frames):
         hist = compute_roi_histogram(frame.image, roi, bins=128, full_range=False)
         lo_lim, hi_lim, has_sat = bit_depth_limits(frame.image)
         span = max(1e-9, hi_lim - lo_lim)
@@ -209,6 +210,7 @@ def evaluate_exposure_sweep(
             warn = str(exc)
 
         raw_records.append({
+            "source_index": orig_index,
             "frame": frame,
             "hist": hist,
             "lo_lim": lo_lim,
@@ -373,6 +375,7 @@ def evaluate_exposure_sweep(
                 center_y_px=rec["cy_px"],
                 edge_points=rec["edge_pts"],
                 rejected_points=rec["rej_pts"],
+                source_index=int(rec["source_index"]),
             )
         )
 

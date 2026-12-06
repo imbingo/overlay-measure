@@ -149,7 +149,9 @@ def test_build_height_map_tilted_plane_and_sensofar_rendering(tmp_path: Path) ->
     assert res_mip.optical_image.shape == (72, 96)
     assert res_mip.projection is not None and res_mip.projection.kind == "mip"
 
-    expected_rx_deg = math.degrees(math.atan(slope_y))
+    # V2.6.6 physical Y-up convention: slope_y is defined per +y_px (downward),
+    # so dz/dy_up = -slope_y.
+    expected_rx_deg = math.degrees(math.atan(-slope_y))
     expected_ry_deg = math.degrees(-math.atan(slope_x))
     assert abs(res_mip.statistics["rx_deg"] - expected_rx_deg) < 0.25
     assert abs(res_mip.statistics["ry_deg"] - expected_ry_deg) < 0.25
@@ -226,7 +228,9 @@ def test_robust_center_and_drift(tmp_path: Path) -> None:
     assert len(valid) >= 7
     assert valid[0]["fitting_mode"] == "Circle"
     assert valid[-1]["dx_um"] > 1.5
-    assert valid[-1]["dy_um"] < -0.5
+    # drift_y_per_layer = -0.2 moves upward (dy_px < 0), so Y-up dy_um > 0.
+    assert valid[-1]["dy_px"] < -0.5
+    assert valid[-1]["dy_um"] > 0.5
 
 
 def test_zstack_workbench_end_to_end_and_soma_handoff(tmp_path: Path) -> None:
@@ -278,6 +282,84 @@ def test_zstack_workbench_end_to_end_and_soma_handoff(tmp_path: Path) -> None:
         theme_manager().set_preference("light")
         QCoreApplication.processEvents()
 
+        dlg.close()
+    finally:
+        win.close()
+        app.processEvents()
+
+
+def test_topography_rejects_collinear_points_and_rx_is_negative_for_downward_rising_plane(tmp_path: Path) -> None:
+    # Plane rising as image row increases (slope_y > 0) must yield Rx < 0 under Y-up coordinates.
+    stack_dir = _make_synthetic_zstack(
+        tmp_path / "collinear",
+        width=64,
+        height=64,
+        n_layers=11,
+        slope_x=0.0,
+        slope_y=0.03,
+        step_height_um=0.0,
+        drift_x_per_layer=0.0,
+        drift_y_per_layer=0.0,
+    )
+    paths = [str(p) for p in discover_zstack(stack_dir).ordered_files]
+
+    full_res = build_height_map(paths, ZStackParameters(grid_px=8, pixel_size_x_um=1.0, pixel_size_y_um=1.0))
+    assert full_res.statistics["rx_deg"] < -1.0
+
+    # Exclude every row except the single top grid row [0, 8): remaining points are strictly collinear.
+    params_single_row = ZStackParameters(
+        grid_px=8,
+        pixel_size_x_um=1.0,
+        pixel_size_y_um=1.0,
+        exclude_rois=[ZStackRoi(0, 8, 64, 56)],
+    )
+    with pytest.raises(ValueError, match="共线"):
+        build_height_map(paths, params_single_row)
+
+
+def test_center_drift_downward_row_motion_gives_negative_dy_um(tmp_path: Path) -> None:
+    from overlay_measure.models import DetectionParams
+
+    stack_dir = _make_synthetic_zstack(
+        tmp_path / "drift_down",
+        width=120,
+        height=120,
+        n_layers=9,
+        slope_x=0.0,
+        slope_y=0.0,
+        step_height_um=0.0,
+        drift_x_per_layer=0.0,
+        drift_y_per_layer=0.3,
+    )
+    paths = [str(p) for p in discover_zstack(stack_dir).ordered_files]
+    rows = analyze_center_drift(
+        paths,
+        ZStackParameters(roi=ZStackRoi(20, 20, 80, 80), pixel_size_x_um=1.0, pixel_size_y_um=1.0),
+        soma_params=DetectionParams(),
+        roi_type="Circle",
+    )
+    valid = [r for r in rows if r["valid"]]
+    assert len(valid) >= 7
+    assert valid[-1]["dy_px"] > 1.0
+    assert valid[-1]["dy_um"] < -1.0
+
+
+def test_zstack_workbench_hover_uses_y_up_physical_coordinate() -> None:
+    app = QApplication.instance() or QApplication([])
+    win = MainWindow()
+    try:
+        win.start_zstack_workbench()
+        dlg = win._zstack_dialog
+        assert dlg is not None
+        dlg._height_result = None
+        dlg._showing_mip = False
+        dlg._current_layer_image = np.full((20, 30), 100, dtype=np.uint8)
+        dlg.px_x_spin.setValue(0.5)
+        dlg.px_y_spin.setValue(0.5)
+        dlg._on_canvas_hovered(6.0, 4.0)
+        # H=20, y_px=4, pixel_size_y=0.5 => (20 - 4) * 0.5 = 8.00 um
+        assert "X: 3.00 μm" in dlg.hover_label.text()
+        assert "Y: 8.00 μm" in dlg.hover_label.text()
         dlg.close()
     finally:
         win.close()
