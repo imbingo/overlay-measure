@@ -361,3 +361,38 @@ def test_non_caliper_canny_profile_controls_point_click_and_full_apply(main):
     finally:
         dialog.close()
 
+
+def test_radial_residual_curve_tab_and_click_linkage(main):
+    app, window, _ = main
+    from overlay_measure.parameter_comparison import radial_residual_series
+
+    captured = source(main)
+    preview = calculate_preview(captured, captured.params)
+    series = radial_residual_series(captured, preview)
+    assert series is not None
+    assert series["mode"] == "radial"
+    assert len(series["x"]) == preview.valid_count
+    assert np.all(np.diff(series["x"]) >= 0.0)
+    assert series["rms_um"] == pytest.approx(preview.residual_um, rel=1e-6, abs=1e-9)
+    assert series["threshold_um"] is not None and series["threshold_um"] > 0
+
+    dialog = ParameterComparisonDialog(window)
+    try:
+        dialog.show()
+        settle(app, dialog)
+        assert dialog.bottom_tabs.count() == 2
+        assert "残差" in dialog.bottom_tabs.tabText(1)
+        dialog.bottom_tabs.setCurrentIndex(1)
+        app.processEvents()
+        assert dialog.residual_plot.curr_series is not None
+        assert not dialog.residual_plot.grab().isNull()
+
+        target_xy = dialog.residual_plot.curr_series["xy_px"][len(dialog.residual_plot.curr_series["xy_px"]) // 3]
+        dialog.residual_plot.pointPicked.emit(float(target_xy[0]), float(target_xy[1]))
+        app.processEvents()
+        assert dialog.canvas.selected > 0
+        assert dialog.residual_plot.selected_xy is not None
+    finally:
+        dialog.close()
+
+

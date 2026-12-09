@@ -178,3 +178,63 @@ def test_cmm_ui_shows_cmm_controls_disables_image_controls_and_batch_scans_cmm(t
     finally:
         window.close()
         app.processEvents()
+
+
+def test_cmm_relative_overlay_header_units_large_coords_and_shapes(tmp_path):
+    from overlay_measure.cmm_point_cloud import _detect_unit_from_header
+    from overlay_measure.overlay_calculator import calculate_relative_overlay
+
+    # Header unit detection must not confuse "CMM" with "mm" or "datum"/"column" with "um"
+    assert _detect_unit_from_header(["# CMM point cloud (um)"]) == "um"
+    assert _detect_unit_from_header(["# CMM data unit: um"]) == "um"
+    assert _detect_unit_from_header(["# datum column number"]) == "mm"
+    assert _detect_unit_from_header(["# comment X(mm) Y(mm)"]) == "mm"
+
+    # Dual-file CMM with large machine coordinates (500 mm) and deliberately tiny optical pixel_size_x_um=0.25
+    up_pts = _make_hole_points(500.0000, 300.0000, 2.5000, -1.0, n=36)
+    lo_pts = _make_hole_points(500.0125, 299.9915, 1.8000, -2.0, n=36)
+    p_up = tmp_path / "cmm_large_up.txt"
+    p_lo = tmp_path / "cmm_large_lo.txt"
+    np.savetxt(p_up, up_pts, fmt="%.6f", delimiter="\t", header="X(mm)\tY(mm)\tZ(mm)")
+    np.savetxt(p_lo, lo_pts, fmt="%.6f", delimiter="\t", header="X(mm)\tY(mm)\tZ(mm)")
+
+    img_up = load_image(str(p_up))
+    img_lo = load_image(str(p_lo))
+    cfg = MeasurementConfig(mode="Dual Image", pixel_size_x_um=0.25, pixel_size_y_um=0.25)
+    params_lsq = DetectionParams(use_ransac=False)
+    roi_full = Roi(10, 10, 780, 780, roi_type="Circle")
+
+    det_up = detect_manual_roi("Mark1", "upper", img_up, roi_full, params_lsq, cfg)
+    det_lo = detect_manual_roi("Mark1", "lower", img_lo, roi_full, params_lsq, cfg)
+    assert det_up.diameter_um == pytest.approx(5000.0, abs=1e-3)
+    assert det_lo.diameter_um == pytest.approx(3600.0, abs=1e-3)
+    assert det_up.shape_params["maximum_diameter_um"] == pytest.approx(5000.0, abs=1e-2)
+
+    rel_dual = calculate_relative_overlay("Mark1", det_up, det_lo, cfg)
+    assert rel_dual.delta_x_um == pytest.approx(12.5, abs=1e-2)
+    assert rel_dual.delta_y_um == pytest.approx(-8.5, abs=1e-2)
+
+    # Single-file CMM relative overlay (must ignore optical pixel_size_x_um=0.25)
+    outer = _make_hole_points(100.0000, 200.0000, 2.5000, 0.0, n=36)
+    inner = _make_hole_points(100.0063, 200.0041, 1.0000, 0.0, n=36)
+    p_single = tmp_path / "cmm_single_rel.txt"
+    np.savetxt(p_single, np.vstack([outer, inner]), fmt="%.6f", delimiter="\t", header="X(mm)\tY(mm)\tZ(mm)")
+    img_s = load_image(str(p_single))
+    cfg_s = MeasurementConfig(mode="Single Image", pixel_size_x_um=0.25, pixel_size_y_um=0.25)
+    d_ref = detect_manual_roi("Mark1", "upper", img_s, Roi(80, 80, 640, 640, roi_type="Annulus", inner_ratio=0.70), params_lsq, cfg_s)
+    d_tgt = detect_manual_roi("Mark1", "lower", img_s, Roi(200, 200, 400, 400, roi_type="Circle"), params_lsq, cfg_s)
+    rel_single = calculate_relative_overlay("Mark1", d_ref, d_tgt, cfg_s)
+    assert rel_single.delta_x_um == pytest.approx(6.3, abs=1e-2)
+    assert rel_single.delta_y_um == pytest.approx(4.1, abs=1e-2)
+
+    # Ellipse, Rectangle, and Robust Center must not fail with AttributeError
+    for roi_type in ("Ellipse", "Robust Center"):
+        det_shape = detect_manual_roi("Mark1", "upper", img_up, Roi(10, 10, 780, 780, roi_type=roi_type), params_lsq, cfg)
+        assert det_shape.center_x_um == pytest.approx(500000.0, abs=0.5)
+        assert det_shape.center_y_um == pytest.approx(300000.0, abs=0.5)
+    det_rect = detect_manual_roi(
+        "Mark1", "upper", img_up, Roi(10, 10, 780, 780, roi_type="Rectangle"),
+        DetectionParams(use_ransac=False, fitting_mode="Rectangle"), cfg,
+    )
+    assert det_rect.center_x_um == pytest.approx(500000.0, abs=1.0)
+

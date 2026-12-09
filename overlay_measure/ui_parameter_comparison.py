@@ -11,14 +11,14 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFormLayout, QHBoxLayout,
     QHeaderView, QLabel, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
-    QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QSplitter, QStackedWidget, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from . import __version__
 from .parameter_comparison import (
     APPLICABILITY, ComparisonSource, TUNABLE_FIELDS, available_rois,
-    calculate_preview, nearest_record, point_explanation, raw_profile,
-    roi_label,
+    calculate_preview, nearest_record, point_explanation, radial_residual_series,
+    raw_profile, roi_label,
 )
 from .theme import ui_color
 from .ui_components import ImageCanvas
@@ -332,6 +332,223 @@ class ProfileComparisonPlot(QWidget):
         p.end()
 
 
+class RadialResidualPlot(QWidget):
+    """Per-edge-point signed radial (or line-normal) residual curve for baseline vs current."""
+
+    pointPicked = Signal(float, float)
+
+    def __init__(self):
+        super().__init__()
+        self.setMinimumHeight(180)
+        self.setMouseTracking(True)
+        self.source = self.baseline = self.current = None
+        self.base_series = self.curr_series = None
+        self.selected_xy = None
+        self._hover_text = ""
+        self._plot_bounds = QRectF()
+        self._plot_limits = (0.0, 360.0, -1.0, 1.0)
+
+    def set_data(self, source, baseline, current, selected_xy=None):
+        self.source, self.baseline, self.current = source, baseline, current
+        self.base_series = radial_residual_series(source, baseline)
+        self.curr_series = radial_residual_series(source, current)
+        self.selected_xy = selected_xy
+        self.update()
+
+    def _hit_nearest_point(self, pos: QPointF):
+        ref = self.curr_series or self.base_series
+        if ref is None or not self._plot_bounds.isValid() or not self._plot_bounds.contains(pos):
+            return None
+        xmin, xmax, ymin, ymax = self._plot_limits
+        b = self._plot_bounds
+        best = None
+        best_d2 = None
+        for xs, ys, xys, is_rej in (
+            (ref["x"], ref["y_um"], ref["xy_px"], False),
+            (ref["rejected_x"], ref["rejected_y_um"], ref["rejected_xy_px"], True),
+        ):
+            for x_val, y_val, xy_px in zip(xs, ys, xys):
+                y_clamped = float(np.clip(y_val, ymin, ymax))
+                wx = b.left() + (float(x_val) - xmin) / max(xmax - xmin, 1e-12) * b.width()
+                wy = b.bottom() - (y_clamped - ymin) / max(ymax - ymin, 1e-12) * b.height()
+                d2 = (wx - pos.x()) ** 2 + (wy - pos.y()) ** 2
+                if best_d2 is None or d2 < best_d2:
+                    best_d2 = d2
+                    best = (float(x_val), float(y_val), float(xy_px[0]), float(xy_px[1]), is_rej)
+        return best
+
+    def mouseMoveEvent(self, event):
+        hit = self._hit_nearest_point(event.position())
+        ref = self.curr_series or self.base_series
+        if hit is not None and ref is not None:
+            x_val, y_val, _, _, is_rej = hit
+            unit_x = "°" if ref["mode"] == "radial" else " μm"
+            tag = " [剔除]" if is_rej else ""
+            text = f"{x_val:.1f}{unit_x} · Δr={y_val:+.4f} μm{tag}"
+        else:
+            text = ""
+        if text != self._hover_text:
+            self._hover_text = text
+            self.update()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event):
+        if self._hover_text:
+            self._hover_text = ""
+            self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            hit = self._hit_nearest_point(event.position())
+            if hit is not None:
+                self.pointPicked.emit(hit[2], hit[3])
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor(ui_color("#FFFFFF", "background")))
+        ref = self.curr_series or self.base_series
+        bounds = QRectF(66, 34, max(40.0, self.width() - 92.0), max(40.0, self.height() - 77.0))
+        self._plot_bounds = bounds
+
+        if ref is None:
+            p.setPen(QColor(ui_color("#68717D")))
+            p.drawText(self.rect(), Qt.AlignCenter, "尚无有效拟合结果，无法绘制径向残差曲线")
+            p.end()
+            return
+
+        title = "整圈径向残差曲线 (r − R)" if ref["mode"] == "radial" else "沿线法向残差曲线"
+        parts = [title]
+        if self.base_series is not None:
+            parts.append(f"基准 RMS {self.base_series['rms_um']:.4f} / PV {self.base_series['pv_um']:.4f} μm")
+        if self.curr_series is not None:
+            parts.append(f"当前 RMS {self.curr_series['rms_um']:.4f} / PV {self.curr_series['pv_um']:.4f} μm")
+        if self._hover_text:
+            parts.append(self._hover_text)
+        p.setPen(QColor(ui_color("#20242B")))
+        p.drawText(QPointF(bounds.left(), 20), "　·　".join(parts))
+
+        xmin = min(s["x_min"] for s in (self.base_series, self.curr_series) if s is not None)
+        xmax = max(s["x_max"] for s in (self.base_series, self.curr_series) if s is not None)
+        if xmax <= xmin:
+            xmax = xmin + 1.0
+
+        valid_vals = []
+        thresholds = []
+        for s, color in ((self.base_series, CYAN), (self.curr_series, AMBER)):
+            if s is None:
+                continue
+            if len(s["y_um"]):
+                valid_vals.append(np.abs(s["y_um"]))
+            if s.get("threshold_um") is not None:
+                thresholds.append((float(s["threshold_um"]), color))
+        max_valid = max((float(np.max(v)) for v in valid_vals if len(v)), default=0.5)
+        max_thr = max((v for v, _ in thresholds), default=0.0)
+        ylim = max(max_valid * 1.25, max_thr * 1.15, 0.05)
+        ymin, ymax = -ylim, ylim
+        self._plot_limits = (xmin, xmax, ymin, ymax)
+
+        def xy(x, y):
+            return QPointF(
+                bounds.left() + (float(x) - xmin) / max(xmax - xmin, 1e-12) * bounds.width(),
+                bounds.bottom() - (float(y) - ymin) / max(ymax - ymin, 1e-12) * bounds.height(),
+            )
+
+        p.setPen(QPen(QColor(ui_color("#D8DEE6", "border")), 1))
+        p.drawRect(bounds)
+        for i in range(5):
+            v = ymin + (ymax - ymin) * i / 4
+            py = xy(xmin, v).y()
+            if i in (1, 2, 3):
+                p.setPen(QPen(QColor(ui_color("#E6ECF2", "border")), 1, Qt.SolidLine if i == 2 else Qt.DotLine))
+                p.drawLine(QPointF(bounds.left(), py), QPointF(bounds.right(), py))
+            p.setPen(QColor(ui_color("#68717D")))
+            p.drawText(QRectF(bounds.left() - 62, py - 8, 56, 16), Qt.AlignRight, f"{v:+.3g}")
+        tick_count = 7 if ref["mode"] == "radial" else 5
+        for i in range(tick_count):
+            xv = xmin + (xmax - xmin) * i / (tick_count - 1)
+            px = xy(xv, ymin).x()
+            p.setPen(QColor(ui_color("#68717D")))
+            label = f"{xv:.0f}°" if ref["mode"] == "radial" else f"{xv:.1f}"
+            p.drawText(QRectF(px - 22, bounds.bottom() + 3, 44, 16), Qt.AlignCenter, label)
+        p.drawText(
+            QRectF(bounds.left(), bounds.bottom() + 22, bounds.width(), 20),
+            Qt.AlignCenter,
+            f"{ref['x_label']} · 径向残差 (μm) · 点击曲线定位边缘点",
+        )
+
+        p.save()
+        p.setClipRect(bounds.adjusted(-1, -1, 1, 1))
+        for thr, color in thresholds:
+            p.setPen(QPen(QColor(color), 1, Qt.DashLine))
+            p.drawLine(xy(xmin, thr), xy(xmax, thr))
+            p.drawLine(xy(xmin, -thr), xy(xmax, -thr))
+
+        gap_limit = 45.0 if ref["mode"] == "radial" else float("inf")
+        for s, color in ((self.base_series, CYAN), (self.curr_series, AMBER)):
+            if s is None or len(s["x"]) == 0:
+                continue
+            xs, ys = s["x"], s["y_um"]
+            path = QPainterPath()
+            started = False
+            prev_x = None
+            for xx, yy in zip(xs, ys):
+                if not np.isfinite(yy):
+                    started = False
+                    prev_x = None
+                    continue
+                pt = xy(xx, yy)
+                if started and prev_x is not None and (float(xx) - prev_x) <= gap_limit:
+                    path.lineTo(pt)
+                else:
+                    path.moveTo(pt)
+                    started = True
+                prev_x = float(xx)
+            p.setPen(QPen(QColor(color), 1.5))
+            p.drawPath(path)
+            if len(xs) <= 240:
+                p.setBrush(QColor(color))
+                for xx, yy in zip(xs, ys):
+                    if np.isfinite(yy):
+                        p.drawEllipse(xy(xx, yy), 2.2, 2.2)
+
+        if self.curr_series is not None and len(self.curr_series["rejected_x"]):
+            p.setPen(QPen(QColor(RED), 1.6))
+            for rx, ry in zip(self.curr_series["rejected_x"], self.curr_series["rejected_y_um"]):
+                if not np.isfinite(ry):
+                    continue
+                pt = xy(rx, float(np.clip(ry, ymin, ymax)))
+                p.drawLine(pt + QPointF(-3.5, -3.5), pt + QPointF(3.5, 3.5))
+                p.drawLine(pt + QPointF(-3.5, 3.5), pt + QPointF(3.5, -3.5))
+
+        if self.selected_xy is not None:
+            sx, sy = self.selected_xy
+            best_pt = None
+            best_d2 = None
+            for xs, ys, xys in (
+                (ref["x"], ref["y_um"], ref["xy_px"]),
+                (ref["rejected_x"], ref["rejected_y_um"], ref["rejected_xy_px"]),
+            ):
+                for xv, yv, pxy in zip(xs, ys, xys):
+                    d2 = (float(pxy[0]) - sx) ** 2 + (float(pxy[1]) - sy) ** 2
+                    if best_d2 is None or d2 < best_d2:
+                        best_d2 = d2
+                        best_pt = (float(xv), float(np.clip(yv, ymin, ymax)))
+            if best_pt is not None and best_d2 is not None and best_d2 <= 400.0:
+                mx, my = best_pt
+                p.setPen(QPen(QColor(AMBER), 1.2, Qt.DotLine))
+                p.drawLine(xy(mx, ymin), xy(mx, ymax))
+                p.setPen(QPen(QColor("#20242B"), 1.5))
+                p.setBrush(QColor(AMBER))
+                p.drawEllipse(xy(mx, my), 4.0, 4.0)
+        p.restore()
+        p.end()
+
+
 class ParameterComparisonDialog(QDialog):
     def __init__(self, main):
         super().__init__(main)
@@ -503,10 +720,15 @@ class ParameterComparisonDialog(QDialog):
         middle.setSizes([1080, 380])
         self.vertical.addWidget(middle)
         self.plot = ProfileComparisonPlot()
-        self.vertical.addWidget(self.plot)
+        self.residual_plot = RadialResidualPlot()
+        self.residual_plot.pointPicked.connect(self._on_residual_point_picked)
+        self.bottom_tabs = QTabWidget()
+        self.bottom_tabs.addTab(self.plot, "单点灰度 / 梯度剖面")
+        self.bottom_tabs.addTab(self.residual_plot, "整圈径向残差曲线")
+        self.vertical.addWidget(self.bottom_tabs)
         self.vertical.setStretchFactor(0, 3)
         self.vertical.setStretchFactor(1, 1)
-        self.vertical.setSizes([650, 230])
+        self.vertical.setSizes([620, 260])
         self.mode_stack = QStackedWidget()
         self.mode_stack.addWidget(self.vertical)
         self.repeatability_panel = ParameterRepeatabilityPanel(self.main, self)
@@ -602,6 +824,7 @@ class ParameterComparisonDialog(QDialog):
             canvas.source = None
             canvas.set_image(None)
         self.plot.set_data(None, None, None, 0)
+        self.residual_plot.set_data(None, None, None, None)
         try:
             self.source = ComparisonSource.capture(self.main, self.mark_choice.currentText(),
                                                    self.layer_choice.currentData(), self.roi_choice.currentData())
@@ -818,8 +1041,22 @@ class ParameterComparisonDialog(QDialog):
             lines.append(escape(point_explanation(self.current, index)).replace("\n", "<br>"))
         self.point_info.setText("<br>".join(lines))
         self.plot.set_data(self.source, self.baseline, self.current, index)
+        ref = self.current or self.baseline
+        sel_xy = _record_anchor(ref.records[index]) if ref and index < len(ref.records) else None
+        self.residual_plot.set_data(self.source, self.baseline, self.current, sel_xy)
         self.canvas.update()
         self.second_canvas.update()
+
+    def _on_residual_point_picked(self, x, y):
+        if self.source is None:
+            return
+        if self.source.roi_type == "Caliper Circle":
+            cx, cy = self.source.roi.normalized().center()
+            angle = np.arctan2(y - cy, x - cx) % (2 * np.pi)
+            count = int(np.clip(self.source.roi.caliper_count, 4, 720))
+            self.select_caliper(int(np.floor(angle / (2 * np.pi) * count + 0.5)) % count)
+        else:
+            self.select_nearest_point(x, y)
 
     def select_nearest_point(self, x, y):
         if self.source is None:
@@ -860,6 +1097,8 @@ class ParameterComparisonDialog(QDialog):
                 lines.append(escape(summary))
         self.point_info.setText("<br>".join(lines))
         self.plot.set_data(self.source, self.baseline, self.current, (b_idx, c_idx))
+        sel_xy = _record_anchor(ref.records[ridx]) if ref and ridx < len(ref.records) else self._anchor_xy
+        self.residual_plot.set_data(self.source, self.baseline, self.current, sel_xy)
         self.canvas.update()
         self.second_canvas.update()
 

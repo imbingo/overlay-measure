@@ -804,8 +804,20 @@ class MainWindowStateMixin:
             self.auto_candidates_by_mark.setdefault(mark_id, {})
             self.auto_selections.setdefault(mark_id, {"reference_label": "", "target_label": ""})
 
+        def _apply_cmm_settings_to_image(self, image: Optional[ImageData]) -> None:
+            cloud = getattr(image, "point_cloud", None) if image is not None else None
+            if cloud is None:
+                return
+            from .cmm_point_cloud import rescale_cmm_image_unit
+
+            unit_mode = getattr(self, "_cmm_unit_mode", "Auto")
+            thresh_um = float(getattr(self, "_cmm_ransac_threshold_um", 4.0))
+            rescale_cmm_image_unit(image, unit_mode)
+            cloud.ransac_threshold_um = thresh_um
+
         def _set_image_for_layer(self, mark_id: str, layer: str, image: Optional[ImageData], source: str):
             self._ensure_mark_runtime(mark_id)
+            self._apply_cmm_settings_to_image(image)
             self.mark_images[mark_id][layer] = image
             self.mark_image_sources[mark_id][layer] = source if image is not None else "none"
 
@@ -829,6 +841,7 @@ class MainWindowStateMixin:
                     # reuse its pixels and view; a new source (including a
                     # reimport of the same path) still resets the canvas.
                     if cached is not None and cached[0] is source:
+                        self._apply_cmm_settings_to_image(cached[1])
                         return cached[1]
                     try:
                         image = resolve_image(source)
@@ -836,6 +849,7 @@ class MainWindowStateMixin:
                         self.runtime_logger.warning("Failed to resolve batch preview image %s: %s", getattr(source, "path", source), exc)
                         cache.pop(key, None)
                         return None
+                    self._apply_cmm_settings_to_image(image)
                     cache[key] = (source, image)
                     return image
             cache.pop(key, None)

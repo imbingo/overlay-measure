@@ -12,7 +12,12 @@ from dataclasses import asdict, dataclass, field, replace
 import numpy as np
 
 from .caliper_circle_detector import CaliperCircleResult, detect_caliper_circle
-from .measurement_units import radial_diameter_residual_um, radial_diameter_statistics_um
+from .measurement_units import (
+    points_to_um_distances,
+    radial_diameter_residual_um,
+    radial_diameter_statistics_um,
+    scalar_px_to_um,
+)
 from .models import DetectionParams, ImageData, MeasurementConfig, Roi
 from .subpixel_edge_detector import _bilinear_sample
 
@@ -372,6 +377,139 @@ def raw_profile(source: ComparisonSource, record):
             break
         values.append(float(np.mean(finite)))
     return np.asarray(values)
+
+
+def radial_residual_series(source: ComparisonSource | None, result: ComparisonResult | None) -> dict | None:
+    """Compute signed radial (or line-normal) residual curve for valid and rejected edge points.
+
+    Returns a dict with sorted ``x`` (angle in [0, 360) deg, or position along
+    line in um), ``y_um`` (signed residual in um), ``xy_px`` (image coordinates),
+    corresponding ``rejected_*`` arrays, optional ``threshold_um``, and summary
+    statistics (``rms_um``, ``pv_um``, ``max_abs_um``).
+    """
+    if source is None or result is None or not result.ok:
+        return None
+    valid_pts = np.asarray(result.points, dtype=np.float64).reshape(-1, 2)
+    rej_pts = np.asarray(result.rejected, dtype=np.float64).reshape(-1, 2)
+    if len(valid_pts) == 0:
+        return None
+
+    cfg = source.config
+    px_x = float(cfg.pixel_size_x_um)
+    px_y = float(cfg.pixel_size_y_um)
+    cloud = getattr(source.image, "point_cloud", None)
+    use_ransac = bool(getattr(result.params, "use_ransac", False))
+
+    if result.roi_type == "Approximate Line" and result.detection is not None:
+        sp = result.detection.shape_params or {}
+        p0 = sp.get("line_start_px") or sp.get("line_p1_px")
+        p1 = sp.get("line_end_px") or sp.get("line_p2_px")
+        if p0 is None or p1 is None:
+            return None
+        if cloud is not None:
+            p0_um = cloud.xy_px_to_um(np.asarray(p0, dtype=np.float64))
+            p1_um = cloud.xy_px_to_um(np.asarray(p1, dtype=np.float64))
+            v_um = cloud.xy_px_to_um(valid_pts)
+            r_um = cloud.xy_px_to_um(rej_pts) if len(rej_pts) else np.empty((0, 2), dtype=np.float64)
+        else:
+            p0_um = np.array([float(p0[0]) * px_x, float(p0[1]) * px_y], dtype=np.float64)
+            p1_um = np.array([float(p1[0]) * px_x, float(p1[1]) * px_y], dtype=np.float64)
+            v_um = np.column_stack([valid_pts[:, 0] * px_x, valid_pts[:, 1] * px_y])
+            r_um = np.column_stack([rej_pts[:, 0] * px_x, rej_pts[:, 1] * px_y]) if len(rej_pts) else np.empty((0, 2), dtype=np.float64)
+        d = p1_um - p0_um
+        length = float(np.hypot(d[0], d[1]))
+        if length <= 1e-12:
+            return None
+        u = d / length
+        n = np.array([-u[1], u[0]], dtype=np.float64)
+        vx = (v_um - p0_um) @ u
+        vy = (v_um - p0_um) @ n
+        order = np.argsort(vx)
+        vx, vy, v_xy = vx[order], vy[order], valid_pts[order]
+        if len(r_um):
+            rx = (r_um - p0_um) @ u
+            ry = (r_um - p0_um) @ n
+            r_order = np.argsort(rx)
+            rx, ry, r_xy = rx[r_order], ry[r_order], rej_pts[r_order]
+        else:
+            rx, ry, r_xy = np.empty(0), np.empty(0), np.empty((0, 2))
+        thr_um = None
+        if use_ransac:
+            thr_um = float(cloud.ransac_threshold_um) if cloud is not None else scalar_px_to_um(max(0.10, float(result.params.residual_limit_px)), cfg)
+        return {
+            "mode": "line",
+            "x_label": "沿线位置 (μm)",
+            "x_min": float(min(0.0, np.min(vx))),
+            "x_max": float(max(length, np.max(vx))),
+            "x": vx,
+            "y_um": vy,
+            "xy_px": v_xy,
+            "rejected_x": rx,
+            "rejected_y_um": ry,
+            "rejected_xy_px": r_xy,
+            "threshold_um": thr_um,
+            "rms_um": float(np.sqrt(np.mean(vy ** 2))),
+            "pv_um": float(np.max(vy) - np.min(vy)),
+            "max_abs_um": float(np.max(np.abs(vy))),
+        }
+
+    if result.circle is not None:
+        cx, cy = float(result.circle.center_x_px), float(result.circle.center_y_px)
+    elif result.detection is not None:
+        cx, cy = float(result.detection.center_x_px), float(result.detection.center_y_px)
+    else:
+        return None
+
+    if cloud is not None:
+        c_um = cloud.xy_px_to_um(np.array([cx, cy], dtype=np.float64))
+        v_um = cloud.xy_px_to_um(valid_pts)
+        valid_dist_um = np.hypot(v_um[:, 0] - c_um[0], v_um[:, 1] - c_um[1])
+        if len(rej_pts):
+            r_um = cloud.xy_px_to_um(rej_pts)
+            rej_dist_um = np.hypot(r_um[:, 0] - c_um[0], r_um[:, 1] - c_um[1])
+        else:
+            rej_dist_um = np.empty(0, dtype=np.float64)
+    else:
+        valid_dist_um = points_to_um_distances(valid_pts, cx, cy, cfg)
+        rej_dist_um = points_to_um_distances(rej_pts, cx, cy, cfg) if len(rej_pts) else np.empty(0, dtype=np.float64)
+
+    ref_r_um = float(np.mean(valid_dist_um))
+    vy = valid_dist_um - ref_r_um
+    vx = np.degrees(np.arctan2(valid_pts[:, 1] - cy, valid_pts[:, 0] - cx)) % 360.0
+    order = np.argsort(vx)
+    vx, vy, v_xy = vx[order], vy[order], valid_pts[order]
+
+    if len(rej_pts):
+        ry = rej_dist_um - ref_r_um
+        rx = np.degrees(np.arctan2(rej_pts[:, 1] - cy, rej_pts[:, 0] - cx)) % 360.0
+        r_order = np.argsort(rx)
+        rx, ry, r_xy = rx[r_order], ry[r_order], rej_pts[r_order]
+    else:
+        rx, ry, r_xy = np.empty(0), np.empty(0), np.empty((0, 2))
+
+    ransac_applicable = result.is_caliper or (
+        result.detection is not None and result.detection.fitting_mode == "Circle"
+    )
+    thr_um = None
+    if use_ransac and ransac_applicable:
+        thr_um = float(cloud.ransac_threshold_um) if cloud is not None else scalar_px_to_um(max(0.10, float(result.params.residual_limit_px)), cfg)
+
+    return {
+        "mode": "radial",
+        "x_label": "方位角 (°)",
+        "x_min": 0.0,
+        "x_max": 360.0,
+        "x": vx,
+        "y_um": vy,
+        "xy_px": v_xy,
+        "rejected_x": rx,
+        "rejected_y_um": ry,
+        "rejected_xy_px": r_xy,
+        "threshold_um": thr_um,
+        "rms_um": float(np.sqrt(np.mean(vy ** 2))),
+        "pv_um": float(np.max(vy) - np.min(vy)),
+        "max_abs_um": float(np.max(np.abs(vy))),
+    }
 
 
 def _normal_explanation(result, r):

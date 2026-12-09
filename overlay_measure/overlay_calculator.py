@@ -94,27 +94,43 @@ def calculate_relative_overlay(
     config: MeasurementConfig,
 ) -> OverlayResult:
     """Calculate target position relative to the selected reference contour (target - reference, Y up-positive)."""
-    offset_x_px = config.registration_offset_x_um / config.pixel_size_x_um if config.pixel_size_x_um else 0.0
-    offset_y_px = config.registration_offset_y_um / config.pixel_size_y_um if config.pixel_size_y_um else 0.0
-
-    def corrected_center(detection: DetectionResult):
-        if config.mode == "Dual Image" and detection.layer == "lower":
-            return detection.center_x_px - offset_x_px, detection.center_y_px + offset_y_px
-        return detection.center_x_px, detection.center_y_px
-
-    reference_x, reference_y = corrected_center(reference)
-    target_x, target_y = corrected_center(target)
-    # Internal image coordinates use X right-positive and Y down-positive.
-    # Measurement output follows equipment/Keyence-style coordinates:
-    # X right-positive, Y up-positive. Therefore only the final Y delta is inverted.
-    delta_x_px = target_x - reference_x
-    delta_y_image_px = target_y - reference_y
-    delta_y_px = -delta_y_image_px
     comp_x_um, comp_y_um = _angle_compensation_um(config)
-    delta_x_um = delta_x_px * config.pixel_size_x_um + comp_x_um
-    delta_y_um = delta_y_px * config.pixel_size_y_um + comp_y_um
-    delta_x_px += _um_to_px(comp_x_um, config.pixel_size_x_um)
-    delta_y_px += _um_to_px(comp_y_um, config.pixel_size_y_um)
+    if reference.shape_params.get("cmm_source_unit") and target.shape_params.get("cmm_source_unit"):
+        def corrected_center_um(detection: DetectionResult):
+            if config.mode == "Dual Image" and detection.layer == "lower":
+                return (
+                    detection.center_x_um - config.registration_offset_x_um,
+                    detection.center_y_um - config.registration_offset_y_um,
+                )
+            return detection.center_x_um, detection.center_y_um
+
+        ref_x_um, ref_y_um = corrected_center_um(reference)
+        tgt_x_um, tgt_y_um = corrected_center_um(target)
+        delta_x_um = tgt_x_um - ref_x_um + comp_x_um
+        delta_y_um = tgt_y_um - ref_y_um + comp_y_um
+        delta_x_px = _um_to_px(delta_x_um, config.pixel_size_x_um)
+        delta_y_px = _um_to_px(delta_y_um, config.pixel_size_y_um)
+    else:
+        offset_x_px = config.registration_offset_x_um / config.pixel_size_x_um if config.pixel_size_x_um else 0.0
+        offset_y_px = config.registration_offset_y_um / config.pixel_size_y_um if config.pixel_size_y_um else 0.0
+
+        def corrected_center(detection: DetectionResult):
+            if config.mode == "Dual Image" and detection.layer == "lower":
+                return detection.center_x_px - offset_x_px, detection.center_y_px + offset_y_px
+            return detection.center_x_px, detection.center_y_px
+
+        reference_x, reference_y = corrected_center(reference)
+        target_x, target_y = corrected_center(target)
+        # Internal image coordinates use X right-positive and Y down-positive.
+        # Measurement output follows equipment/Keyence-style coordinates:
+        # X right-positive, Y up-positive. Therefore only the final Y delta is inverted.
+        delta_x_px = target_x - reference_x
+        delta_y_image_px = target_y - reference_y
+        delta_y_px = -delta_y_image_px
+        delta_x_um = delta_x_px * config.pixel_size_x_um + comp_x_um
+        delta_y_um = delta_y_px * config.pixel_size_y_um + comp_y_um
+        delta_x_px += _um_to_px(comp_x_um, config.pixel_size_x_um)
+        delta_y_px += _um_to_px(comp_y_um, config.pixel_size_y_um)
     distance_um = math.hypot(delta_x_um, delta_y_um)
     if not (math.isfinite(delta_x_um) and math.isfinite(delta_y_um) and math.isfinite(distance_um)):
         overlay = OverlayResult(

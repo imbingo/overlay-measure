@@ -83,15 +83,14 @@ def rescale_cmm_image_unit(image: Optional[ImageData], unit_mode: str) -> bool:
     return active_unit != prev_unit
 
 
+import re
+
+
 def _detect_unit_from_header(header_lines: list[str], default_unit: str = "mm") -> str:
     joined = " ".join(header_lines).lower()
-    if "(mm)" in joined or "[mm]" in joined or "x_mm" in joined:
+    if re.search(r"(\(|\[|_|\b)mm(\)|\]|\b)", joined):
         return "mm"
-    if "(um)" in joined or "(μm)" in joined or "[um]" in joined or "[μm]" in joined or "x_um" in joined:
-        return "um"
-    if "mm" in joined:
-        return "mm"
-    if "um" in joined or "μm" in joined or "micron" in joined:
+    if re.search(r"(\(|\[|_|\b)(um|μm|µm|micron|microns)(\)|\]|\b)", joined):
         return "um"
     return default_unit
 
@@ -383,10 +382,11 @@ def detect_cmm_manual_roi(
             "cmm_ransac_threshold_um": ransac_thresh_um,
         }
     elif roi_type == "Ellipse":
-        fit = fit_ellipse(pts_um)
-        cx_um, cy_um = fit.center_x, fit.center_y
-        maj_um = float(fit.shape_params.get("major_axis", fit.diameter_px))
-        min_um = float(fit.shape_params.get("minor_axis", fit.diameter_px))
+        origin = np.mean(pts_um, axis=0)
+        fit = fit_ellipse(pts_um - origin)
+        cx_um, cy_um = fit.center_x_px + float(origin[0]), fit.center_y_px + float(origin[1])
+        maj_um = float(fit.shape_params.get("major_px", fit.diameter_px))
+        min_um = float(fit.shape_params.get("minor_px", fit.diameter_px))
         diam_um = 0.5 * (maj_um + min_um)
         res_um = fit.residual_px
         inlier_mask = np.ones(len(pts_um), dtype=bool)
@@ -400,20 +400,22 @@ def detect_cmm_manual_roi(
             "ellipse_roundness_um": 0.5 * abs(maj_um - min_um),
         }
     elif roi_type in {"Rectangle", "Rectangular Ring"} and getattr(params, "fitting_mode", "Circle") == "Rectangle":
-        fit = fit_rectangle(pts_um)
-        cx_um, cy_um = fit.center_x, fit.center_y
+        origin = np.mean(pts_um, axis=0)
+        fit = fit_rectangle(pts_um - origin)
+        cx_um, cy_um = fit.center_x_px + float(origin[0]), fit.center_y_px + float(origin[1])
         diam_um = fit.diameter_px
         res_um = fit.residual_px
         inlier_mask = np.ones(len(pts_um), dtype=bool)
         fit_mode = "Rectangle"
         extra_shape = {
-            "width": float(fit.shape_params.get("width", 0.0)) / scale,
-            "height": float(fit.shape_params.get("height", 0.0)) / scale,
+            "width": float(fit.shape_params.get("width_px", fit.shape_params.get("width", 0.0))) / scale,
+            "height": float(fit.shape_params.get("height_px", fit.shape_params.get("height", 0.0))) / scale,
             "angle_deg": -float(fit.shape_params.get("angle_deg", 0.0)),
         }
     elif roi_type in {"Robust Center", "Edge Center", "Region Center"}:
-        fit = fit_edge_center(pts_um)
-        cx_um, cy_um = fit.center_x, fit.center_y
+        origin = np.mean(pts_um, axis=0)
+        fit = fit_edge_center(pts_um - origin)
+        cx_um, cy_um = fit.center_x_px + float(origin[0]), fit.center_y_px + float(origin[1])
         diam_um = fit.diameter_px
         res_um = fit.residual_px
         inlier_mask = np.ones(len(pts_um), dtype=bool)
@@ -421,18 +423,40 @@ def detect_cmm_manual_roi(
         extra_shape = {}
     else:
         # Default for hole measurement: Circle / Caliper Circle / Annulus / Rectangle (Circle mode)
-        run_ransac = use_ransac and len(pts_um) >= 6
+        # Center coordinates before fitting to preserve full float64 precision at large CMM coordinates.
+        origin = np.mean(pts_um, axis=0)
+        pts_local = pts_um - origin
+        run_ransac = use_ransac and len(pts_local) >= 6
         if run_ransac:
-            cx_um, cy_um, r_um, res_um, inlier_mask = fit_circle_ransac(pts_um, ransac_thresh_um)
+            lcx, lcy, r_um, res_um, inlier_mask = fit_circle_ransac(pts_local, ransac_thresh_um)
         else:
-            cx_um, cy_um, r_um, res_um = fit_circle_least_squares(pts_um)
+            lcx, lcy, r_um, res_um = fit_circle_least_squares(pts_local)
+            # Refine with unweighted orthogonal least squares (standard CMM Gaussian circle).
+            for _ in range(30):
+                dx = pts_local[:, 0] - lcx
+                dy = pts_local[:, 1] - lcy
+                d = np.hypot(dx, dy)
+                if int(np.sum(d > 1e-12)) < 3:
+                    break
+                jac = np.column_stack([-dx / np.maximum(d, 1e-12), -dy / np.maximum(d, 1e-12), -np.ones(len(pts_local))])
+                delta, *_ = np.linalg.lstsq(jac, -(d - r_um), rcond=None)
+                lcx += float(delta[0])
+                lcy += float(delta[1])
+                r_um = max(1e-9, r_um + float(delta[2]))
+                if float(np.linalg.norm(delta)) < 1e-9:
+                    break
+            d = np.hypot(pts_local[:, 0] - lcx, pts_local[:, 1] - lcy)
+            res_um = float(np.sqrt(np.mean(np.square(d - r_um))))
             inlier_mask = np.ones(len(pts_um), dtype=bool)
+        cx_um = lcx + float(origin[0])
+        cy_um = lcy + float(origin[1])
         diam_um = 2.0 * r_um
         fit_mode = "Circle"
         inlier_um = pts_um[inlier_mask] if np.any(inlier_mask) else pts_um
         dists_um = np.hypot(inlier_um[:, 0] - cx_um, inlier_um[:, 1] - cy_um)
         roundness_um = float(np.max(dists_um) - np.min(dists_um)) if len(dists_um) else 0.0
         max_dev_um = float(np.max(np.abs(dists_um - r_um))) if len(dists_um) else 0.0
+        max_diam_um = float(2.0 * np.max(dists_um)) if len(dists_um) else diam_um
         angles_deg = np.sort(np.degrees(np.arctan2(inlier_um[:, 1] - cy_um, inlier_um[:, 0] - cx_um)) % 360.0)
         if len(angles_deg) >= 2:
             gaps = np.diff(np.append(angles_deg, angles_deg[0] + 360.0))
@@ -444,6 +468,7 @@ def detect_cmm_manual_roi(
         extra_shape = {
             "radius_px": r_um / scale,
             "average_diameter_um": diam_um,
+            "maximum_diameter_um": max_diam_um,
             "roundness_um": roundness_um,
             "ellipse_roundness_um": roundness_um,
             "max_deviation_um": max_dev_um,

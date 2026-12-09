@@ -2543,9 +2543,14 @@ class ImageCanvas(QLabel):
                             dist = float(np.hypot(wx - pos.x(), wy - pos.y()))
                             if dist < best_dist:
                                 grad_txt = f"{gradients[idx]:.3f}" if idx < len(gradients) else "-"
+                                cloud = getattr(self.image, "point_cloud", None)
+                                if cloud is not None:
+                                    tx_um, ty_um = cloud.xy_px_to_um(np.array([px, py], dtype=np.float64))
+                                else:
+                                    tx_um, ty_um = px * self.pixel_size_x_um, py * self.pixel_size_y_um
                                 best = (
                                     f"{mark_id} {LAYER_LABELS.get(layer, layer)} {state}\n"
-                                    f"坐标=({px * self.pixel_size_x_um:.3f}, {py * self.pixel_size_y_um:.3f}) μm\n梯度={grad_txt}"
+                                    f"坐标=({tx_um:.3f}, {ty_um:.3f}) μm\n梯度={grad_txt}"
                                 )
                                 best_dist = dist
         self.setToolTip(best or "")
