@@ -8,6 +8,6 @@
 
 ## 双 Agent 协作 · v1.0.0
 
-用户明确启动后，按[本地协议](docs/ai-dev-workflow/AI协作开发协议.md)执行。保留本项目的专业约束与验收标准。先发[评审方模板](docs/ai-dev-workflow/Antigravity启动提示词.md)，再发[开发方模板](docs/ai-dev-workflow/Codex启动提示词.md)。本仓库为 `imbingo/ad-overlay-measure`。
+用户明确启动后，按[本地协议](docs/ai-dev-workflow/AI协作开发协议.md)执行。保留本项目的专业约束与验收标准。先发[评审方模板](docs/ai-dev-workflow/Antigravity启动提示词.md)，再发[开发方模板](docs/ai-dev-workflow/Codex启动提示词.md)。本仓库为 `imbingo/overlay-measure`。
 
-本地副本可独立使用，不依赖外部仓库。升级需单独提交 PR。默认不启动后台任务，不授权其他仓库，不自动合并或发布。
+[中心固定版本](https://github.com/imbingo/tool-software-design-skill/tree/d87bc8b3c7579c4d9bf27ad3493c627a6e929e83) · [离线目录](docs/ai-dev-workflow/README.md)。本地副本可独立使用，不依赖外部仓库。升级需单独提交 PR。默认不启动后台任务，不授权其他仓库，不自动合并或发布。
